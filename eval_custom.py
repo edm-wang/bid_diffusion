@@ -16,13 +16,14 @@ import torch
 import dill
 import wandb
 import json
+from datetime import datetime
 from diffusion_policy.workspace.base_workspace import BaseWorkspace
 
 import pdb
 
 @click.command()
 @click.option('-c', '--checkpoint', default='ckpt/square_mh/epoch=7000-test_mean_score=1.000.ckpt')
-@click.option('-o', '--output_dir', default='data/custom_square_eval_output')
+@click.option('-o', '--output_dir', default=f'data/eval/custom_square_{datetime.now().strftime("%H%M%S")}')
 @click.option('-e', '--noise', default=0.0)
 @click.option('-p', '--perturb', default=0.0)
 @click.option('-ah', '--ahorizon', default=8)

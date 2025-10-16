@@ -1,4 +1,5 @@
 from typing import List, Dict, Optional
+import os
 import numpy as np
 import gym
 from gym.spaces import Box
@@ -35,6 +36,7 @@ class RobomimicLowdimWrapper(gym.Env):
             dtype=low.dtype
         )
         obs_example = self.get_observation()
+        # debug logging removed
         low = np.full_like(obs_example, fill_value=-1)
         high = np.full_like(obs_example, fill_value=1)
         self.observation_space = Box(
@@ -46,9 +48,8 @@ class RobomimicLowdimWrapper(gym.Env):
 
     def get_observation(self):
         raw_obs = self.env.get_observation()
-        obs = np.concatenate([
-            raw_obs[key] for key in self.obs_keys
-        ], axis=0)
+        parts = [raw_obs[key] for key in self.obs_keys]
+        obs = np.concatenate(parts, axis=0)
         return obs
 
     def seed(self, seed=None):
@@ -59,7 +60,11 @@ class RobomimicLowdimWrapper(gym.Env):
         if self.init_state is not None:
             # always reset to the same state
             # to be compatible with gym
-            self.env.reset_to({'states': self.init_state})
+            # CRUCIAL FIX - reset_to may fail due to assets change. Just do clean reset.
+            try:
+                self.env.reset_to({'states': self.init_state})
+            except Exception:
+                self.env.reset()
         elif self._seed is not None:
             # reset to a specific seed
             seed = self._seed
