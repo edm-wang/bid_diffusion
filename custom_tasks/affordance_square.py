@@ -1,0 +1,105 @@
+"""
+Proper subclass approach for adding a cube to the square task.
+This uses the correct model build hook to add the cube before sim creation.
+"""
+
+import numpy as np
+from robosuite.environments.manipulation.nut_assembly import NutAssemblySquare
+from robosuite.models.objects import BoxObject
+
+# Version-safe registration
+try:
+    from robosuite.utils.registration import register_env
+except ImportError:
+    # Fallback for older versions
+    from robosuite.environments.base import register_env
+
+
+class AffordanceSquare(NutAssemblySquare):
+    """
+    Custom Square task that adds an extra cube to the scene.
+    Uses the proper model build hook to add the cube before sim creation.
+    """
+    
+    def __init__(self, *args, add_cube=True, cube_pos=(-0.11337562, 0.16326553, 0.92),
+                 cube_size=(0.02, 0.02, 0.02), **kwargs):
+        # Store cube parameters for use in model build
+        self._add_cube_flag = add_cube
+        self._cube_pos = cube_pos
+        self._cube_size = cube_size
+
+        # Ensure renderer is enabled if requested
+        if kwargs.get('has_renderer', False):
+            kwargs['has_offscreen_renderer'] = True
+
+        # Call parent constructor
+        super().__init__(*args, **kwargs)
+    
+    def _postprocess_model(self):
+        """
+        Override the postprocess hook to add the cube after model load but before sim creation.
+        This is the correct timing - after the model is loaded but before the simulator is built.
+        """
+        # Call parent postprocess first
+        super()._postprocess_model()
+        
+        # Add the cube if requested
+        if self._add_cube_flag:
+            # debug logging removed
+            
+            # Create the cube object (we will remove joints to keep it static)
+            cube = BoxObject(
+                name="extra_cube",
+                size=self._cube_size,  # half-sizes (x,y,z)
+                rgba=[0.8, 0.2, 0.2, 1.0],  # Red color
+                density=2000,  # kg/m^3
+                friction=(1.0, 0.005, 0.0001),
+            )
+            
+            # Set the cube position
+            cube_obj = cube.get_obj()
+            cube_obj.set('pos', f"{self._cube_pos[0]} {self._cube_pos[1]} {self._cube_pos[2]}")
+            # Ensure the cube does NOT add DOFs: remove any joints so it is welded/static
+            # joint stripping attempt removed (unsupported via ElementTree)
+            
+            # Merge the cube into the model BEFORE sim creation
+            self.model.merge_objects([cube])
+            
+            # debug logging removed
+    
+    def get_extra_cube_position(self):
+        """Get the position of the extra cube."""
+        try:
+            if hasattr(self, 'sim') and self.sim is not None:
+                # Try different possible body names
+                for body_name in ['extra_cube', 'extra_cube_main']:
+                    try:
+                        cube_body_id = self.sim.model.body_name2id(body_name)
+                        return np.array(self.sim.data.body_xpos[cube_body_id])
+                    except:
+                        continue
+        except Exception as e:
+            print(f"Error getting cube position: {e}")
+        return None
+    
+    def set_extra_cube_position(self, pos):
+        """Set the position of the extra cube."""
+        try:
+            if hasattr(self, 'sim') and self.sim is not None:
+                cube_body_id = self.sim.model.body_name2id('extra_cube')
+                self.sim.data.body_xpos[cube_body_id] = pos
+                self.sim.forward()
+        except Exception as e:
+            print(f"⚠️ Could not set cube position: {e}")
+
+
+# Register the environment
+try:
+    register_env(AffordanceSquare)
+    print("✅ AffordanceSquare environment registered!")
+except Exception as e:
+    print(f"⚠️ Could not register environment: {e}")
+    # Manual registration as fallback
+    from robosuite.environments.base import REGISTERED_ENVS
+    REGISTERED_ENVS["AffordanceSquare"] = AffordanceSquare
+    print("✅ AffordanceSquare manually registered!")

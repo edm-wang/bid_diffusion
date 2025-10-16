@@ -1,3 +1,6 @@
+"""
+Same as custom_square_lowdim_runner.py, but with image observations. Not used for now.
+"""
 import os
 import wandb
 import numpy as np
@@ -376,3 +379,5 @@ class CustomSquareRunner(BaseImageRunner):
             uaction = uaction.reshape(*raw_shape[:-1], 14)
 
         return uaction
+
+

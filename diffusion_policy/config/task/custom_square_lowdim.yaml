@@ -1,3 +1,4 @@
+# Loaded by eval and makes sure runner uses correct obs keys, etc
 name: custom_square_lowdim
 
 obs_dim: 23
@@ -30,7 +31,7 @@ env_runner:
   crf: 22
   past_action: ${past_action_visible}
   abs_action: *abs_action
-  n_envs: 28
+  n_envs: 4
 
 dataset:
   _target_: diffusion_policy.dataset.robomimic_replay_lowdim_dataset.RobomimicReplayLowdimDataset

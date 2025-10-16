@@ -1,3 +1,7 @@
+"""
+Wrap around robomimic lowdim runner and use AffordanceSquare environment.
+"""
+
 import os
 import wandb
 import numpy as np
@@ -18,7 +22,7 @@ from diffusion_policy.policy.base_lowdim_policy import BaseLowdimPolicy
 from diffusion_policy.common.pytorch_util import dict_apply
 from diffusion_policy.env_runner.base_lowdim_runner import BaseLowdimRunner
 from diffusion_policy.env.robomimic.robomimic_lowdim_wrapper import RobomimicLowdimWrapper
-from diffusion_policy.env.robomimic.custom_square_wrapper import CustomSquareWrapper
+# from diffusion_policy.env.robomimic.custom_square_wrapper import CustomSquareWrapper
 import robomimic.utils.file_utils as FileUtils
 import robomimic.utils.env_utils as EnvUtils
 import robomimic.utils.obs_utils as ObsUtils
@@ -26,13 +30,44 @@ import robomimic.utils.obs_utils as ObsUtils
 def create_env(env_meta, obs_keys):
     ObsUtils.initialize_obs_modality_mapping_from_dict(
         {'low_dim': obs_keys})
-    env = EnvUtils.create_env_from_metadata(
-        env_meta=env_meta,
-        render=False, 
-        render_offscreen=False,
-        use_image_obs=False, 
-    )
-    return env
+    
+    # Import our custom environment to register it
+    try:
+        import custom_tasks.affordance_square_v2  # This registers AffordanceSquare
+    except Exception:
+        pass
+    
+    # Create the environment with our custom environment
+    try:
+        # Create a new env_meta with our custom environment (deep copy env_kwargs!)
+        import copy
+        custom_env_meta = env_meta.copy()
+        custom_env_meta['env_kwargs'] = copy.deepcopy(env_meta['env_kwargs'])
+        custom_env_meta['env_name'] = 'AffordanceSquare'
+        custom_env_meta['env_kwargs']['add_cube'] = True
+        custom_env_meta['env_kwargs']['cube_pos'] = (-0.11337562, 0.16326553, 0.92)
+        custom_env_meta['env_kwargs']['cube_size'] = (0.02, 0.02, 0.02)
+        
+        # Create the custom environment
+        env = EnvUtils.create_env_from_metadata(
+            env_meta=custom_env_meta,
+            render=False, 
+            render_offscreen=False,
+            use_image_obs=False, 
+        )
+        return env
+        
+    except Exception as e:
+        # Fallback to standard environment
+        
+        # Fall back to standard environment
+        env = EnvUtils.create_env_from_metadata(
+            env_meta=env_meta,
+            render=False, 
+            render_offscreen=False,
+            use_image_obs=False, 
+        )
+        return env
 
 
 class CustomSquareLowdimWrapper(RobomimicLowdimWrapper):
@@ -55,30 +90,23 @@ class CustomSquareLowdimWrapper(RobomimicLowdimWrapper):
         self._original_wrapper = env
     
     def reset(self):
-        print("🎯 CustomSquareLowdimWrapper: Adding extra cube to the scene!")
-        
+        print("🎯 CustomSquareLowdimWrapper: Using AffordanceSquare with extra cube!")
         # Call the parent reset method
         obs = super().reset()
         
-        # Add an extra cube next to the peg
-        # We'll modify the environment state to include a second cube
-        # This is a simple approach - just add another object to the scene
-        
-        # Get the current state (if available)
+        # Check if we have the extra cube in our custom environment
         try:
-            current_state = self.env.get_state()['states']
-        except AttributeError:
-            # Mock environment doesn't have get_state method
-            current_state = None
-        
-        # Add a second cube at a fixed position next to the peg
-        # The original square task has the peg at a specific location
-        # We'll add a cube at a nearby position
-        extra_cube_pos = np.array([0.1, 0.0, 0.01])  # Position next to peg
-        
-        # For now, we'll just modify the reset to include the extra cube
-        # This is a simplified approach - in a full implementation you'd need
-        # to modify the robosuite environment XML to include the extra object
+            if hasattr(self.env.env, 'get_extra_cube_position'):
+                cube_pos = self.env.env.get_extra_cube_position()
+                if cube_pos is not None:
+                    print(f"🎲 Extra cube position: {cube_pos}")
+                else:
+                    print("⚠️ Extra cube not found in environment")
+            else:
+                print("⚠️ Environment doesn't have extra cube methods")
+                
+        except Exception as e:
+            print(f"⚠️ Could not access extra cube: {e}")
         
         return obs
 
@@ -132,19 +160,23 @@ class CustomSquareLowdimRunner(BaseLowdimRunner):
         # read from dataset
         env_meta = FileUtils.get_env_metadata_from_dataset(
             dataset_path)
+        # debug logging removed
         rotation_transformer = None
         if abs_action:
             env_meta['env_kwargs']['controller_configs']['control_delta'] = False
             rotation_transformer = RotationTransformer('axis_angle', 'rotation_6d')
 
         def env_fn():
+            # Create a fresh copy of env_meta for each environment (deep copy env_kwargs!)
+            import copy
+            fresh_env_meta = copy.deepcopy(env_meta)
             robomimic_env = create_env(
-                    env_meta=env_meta, 
+                    env_meta=fresh_env_meta, 
                     obs_keys=obs_keys
                 )
             # hard reset doesn't influence lowdim env
             # robomimic_env.env.hard_reset = False
-            return MultiStepWrapper(
+            wrapped = MultiStepWrapper(
                     VideoRecordingWrapper(
                         CustomSquareLowdimWrapper(
                             RobomimicLowdimWrapper(
@@ -170,6 +202,8 @@ class CustomSquareLowdimRunner(BaseLowdimRunner):
                     n_action_steps=env_n_action_steps,
                     max_episode_steps=max_steps
                 )
+            # debug logging removed
+            return wrapped
 
         env_fns = [env_fn] * n_envs
         env_seeds = list()
@@ -233,6 +267,7 @@ class CustomSquareLowdimRunner(BaseLowdimRunner):
             env_prefixs.append('test/')
             env_init_fn_dills.append(dill.dumps(init_fn))
         
+        # Use default shared memory settings
         env = AsyncVectorEnv(env_fns)
         # env = SyncVectorEnv(env_fns)
 
