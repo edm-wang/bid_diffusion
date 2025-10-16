@@ -1,0 +1,9 @@
+_target_: diffusion_policy.workspace.train_diffusion_unet_image_workspace.TrainDiffusionUnetImageWorkspace
+
+defaults:
+  - task: custom_square_image
+  - model: diffusion_unet_image
+  - training: train_diffusion_unet_image
+  - workspace: train_diffusion_unet_image_workspace
+
+exp_name: custom_square

@@ -1,0 +1,9 @@
+_target_: diffusion_policy.workspace.train_diffusion_unet_lowdim_workspace.TrainDiffusionUnetLowdimWorkspace
+
+defaults:
+  - task: custom_square_lowdim
+  - model: diffusion_unet_lowdim
+  - training: train_diffusion_unet_lowdim
+  - workspace: train_diffusion_unet_lowdim_workspace
+
+exp_name: custom_square_lowdim
