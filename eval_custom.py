@@ -16,6 +16,8 @@ import torch
 import dill
 import wandb
 import json
+# Force monkey-patch to ensure cube env is used even if metadata says NutAssemblySquare
+from custom_tasks.patch_square_environment import * 
 from datetime import datetime
 from diffusion_policy.workspace.base_workspace import BaseWorkspace
 

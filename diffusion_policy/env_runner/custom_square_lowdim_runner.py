@@ -31,11 +31,12 @@ def create_env(env_meta, obs_keys):
     ObsUtils.initialize_obs_modality_mapping_from_dict(
         {'low_dim': obs_keys})
     
-    # Import our custom environment to register it
-    try:
-        import custom_tasks.affordance_square_v2  # This registers AffordanceSquare
-    except Exception:
-        pass
+    # Ensure our custom environment is registered before instantiation
+    import custom_tasks.affordance_square  # registers AffordanceSquare
+    # Also alias NutAssemblySquare -> AffordanceSquare defensively, in case env_name isn't overridden
+    from robosuite.environments.base import REGISTERED_ENVS
+    from custom_tasks.affordance_square import AffordanceSquare as _AffordanceSquare
+    REGISTERED_ENVS["NutAssemblySquare"] = _AffordanceSquare
     
     # Create the environment with our custom environment
     try:
@@ -55,6 +56,21 @@ def create_env(env_meta, obs_keys):
             render_offscreen=False,
             use_image_obs=False, 
         )
+        # Verify the inner robosuite env is our AffordanceSquare; if not, retry after forcing registration
+        from robomimic.envs.env_robosuite import EnvRobosuite
+        inner = env
+        if isinstance(env, EnvRobosuite):
+            inner = env.env
+        robosuite_env = getattr(inner, 'env', None)
+        if (robosuite_env is None) or (robosuite_env.__class__.__name__ != 'AffordanceSquare'):
+            # Retry once after importing package __init__ (defensive)
+            import custom_tasks  # triggers registration via __init__
+            env = EnvUtils.create_env_from_metadata(
+                env_meta=custom_env_meta,
+                render=False,
+                render_offscreen=False,
+                use_image_obs=False,
+            )
         return env
         
     except Exception as e:
@@ -77,7 +93,7 @@ class CustomSquareLowdimWrapper(RobomimicLowdimWrapper):
     """
     
     def __init__(self, env: RobomimicLowdimWrapper):
-        print("🚀 CustomSquareLowdimWrapper: Constructor called!")
+        # print("🚀 CustomSquareLowdimWrapper: Constructor called!")
         # Initialize the parent class with the same parameters
         super().__init__(
             env=env.env,
@@ -90,7 +106,7 @@ class CustomSquareLowdimWrapper(RobomimicLowdimWrapper):
         self._original_wrapper = env
     
     def reset(self):
-        print("🎯 CustomSquareLowdimWrapper: Using AffordanceSquare with extra cube!")
+        # print("🎯 CustomSquareLowdimWrapper: Using AffordanceSquare with extra cube!")
         # Call the parent reset method
         obs = super().reset()
         
