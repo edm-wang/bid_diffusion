@@ -1,3 +1,6 @@
 [submodule "external/ldp"]
 	path = external/ldp
 	url = git@github.com:long-context-dp/ldp.git
+[submodule "external/robomimic"]
+	path = external/robomimic
+	url = https://github.com/ARISE-Initiative/robomimic.git
