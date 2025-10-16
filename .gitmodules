@@ -1,0 +1,3 @@
+[submodule "external/ldp"]
+	path = external/ldp
+	url = git@github.com:long-context-dp/ldp.git
