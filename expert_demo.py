@@ -654,8 +654,8 @@ def create_policy(env, mode='both',
 @click.option('--seed', type=int, default=0)
 @click.option('--num_trajectories', type=int, default=1)
 # Noise injection options
-@click.option('--enable_modes', is_flag=True, default=False, help='Enable multiple trajectory modes (left, middle, right)')
-@click.option('--enable_noise', is_flag=True, default=False, help='Enable human-like noise injection')
+@click.option('--enable_modes', is_flag=True, default=True, help='Enable multiple trajectory modes (left, middle, right)')
+@click.option('--enable_noise', is_flag=True, default=True, help='Enable human-like noise injection')
 @click.option('--position_noise', type=float, default=0.005, help='Position noise standard deviation (m)')
 @click.option('--orientation_noise', type=float, default=0.005, help='Orientation noise standard deviation (rad)')
 @click.option('--waypoint_radius', type=float, default=0.08, help='Waypoint influence radius for Gaussian noise modulation (m)')
@@ -709,24 +709,27 @@ def main(output_dir, device, num_episodes, num_side, seed, num_trajectories, ena
         for traj_num in range(num_trajectories):
             success = False
             attempt = 0
+            
             while not success and attempt < 5:
                 #NOTE Dataloader in this repo only needs obs and actions to train (see diffusion_policy/dataset/robomimic_replay_lowdim_dataset.py)
                 trajectory = {"obs": [],
                             "actions": [],}
 
-                #start video
-                assert isinstance(env.env, VideoRecordingWrapper)
-                env.env.video_recoder.stop()
-
+                print(f"🎬 Episode {ep_num}, Attempt {attempt + 1}/5")
+                
+                # Set up video recording for this specific attempt
                 if ep_num < 5:
                     filename = pathlib.Path(output_dir).joinpath(
-                            f"vids/episode{ep_num}_{traj_num}.mp4")
+                            f"vids/episode{ep_num}_{traj_num}_attempt{attempt + 1}.mp4")
                     filename.parent.mkdir(parents=False, exist_ok=True)
                     filename = str(filename)
                     env.env.file_path = filename
+                    # Stop any previous recording to start fresh
+                    assert isinstance(env.env, VideoRecordingWrapper)
+                    env.env.video_recoder.stop()
                 else:
                     env.env.file_path = None
-
+                
                 #reset env with seed
                 assert isinstance(env.env.env, RobomimicLowdimWrapper)
                 env.env.env.init_state = None
@@ -761,8 +764,17 @@ def main(output_dir, device, num_episodes, num_side, seed, num_trajectories, ena
                 
                 if success:
                     successful_rollouts += 1
-                    print(f"{successful_rollouts} of {total_rollouts + 1} total rollouts successful")
+                    print(f"✅ SUCCESS! {successful_rollouts} of {total_rollouts + 1} total rollouts successful")
+                else:
+                    print(f"❌ FAILED - Attempt {attempt} completed")
                 total_rollouts += 1
+                
+                # Add a visual pause between attempts (if not the last attempt)
+                if not success and attempt < 5:
+                    print(f"🔄 Retrying with new strategy...")
+                    # Add some frames of the robot in a neutral position
+                    for _ in range(10):  # 10 frames of pause
+                        obs, _, _, _ = env.step(np.array([[0, 0, 0, 0, 0, 0, 0]]))  # Neutral action
 
             print(f"Episode {ep_num}, trajectory {traj_num} complete", max(rews), policy_type)
 
