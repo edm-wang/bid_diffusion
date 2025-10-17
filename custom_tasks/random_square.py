@@ -22,8 +22,8 @@ class RandomSquare(AffordanceSquare):
     def __init__(self, *args,
                  cube_pos=(-0.11337562, 0.16326553, 0.92),
                  cube_size=(0.02, 0.02, 0.02),
-                 cube_xy_jitter=0.03,
-                 cube_size_scale_range=(1.2, 2.0),
+                 cube_xy_jitter=0.02,
+                 cube_size_scale_range=(1.2, 1.8),
                  rng_seed=None,
                  **kwargs):
         # print(f"🎲 RandomSquare: Initializing with cube_size={cube_size}, jitter={cube_xy_jitter}, scale_range={cube_size_scale_range}")
@@ -42,16 +42,24 @@ class RandomSquare(AffordanceSquare):
     def reset(self):
         # print("🎲 RandomSquare: reset() called")
         obs = super().reset()
-        # Randomize cube position in XY around the base position
+        
+        # Get the square nut's current position and place cube on top of it
         try:
-            # print("🎲 RandomSquare: Starting randomization...")
-            # Sample jitter
+            # Get square nut position
+            nut_pos = self.sim.data.body_xpos[self.obj_body_id['SquareNut']].copy()
+            
+            # Position cube on top of the square nut with some jitter
             dx = self._rng.uniform(-self._cube_xy_jitter, self._cube_xy_jitter)
             dy = self._rng.uniform(-self._cube_xy_jitter, self._cube_xy_jitter)
-            new_pos = self._base_cube_pos.copy()
-            new_pos[0] += dx
-            new_pos[1] += dy
-            # print(f"🎲 RandomSquare: Jitter dx={dx:.3f}, dy={dy:.3f}, new_pos={new_pos}")
+            
+            # Place cube on top of the square nut (nut is at height ~0.89, cube should be slightly above)
+            new_pos = np.array([
+                nut_pos[0] + dx,
+                nut_pos[1] + dy, 
+                nut_pos[2] + 0.05  # 5cm above the square nut
+            ])
+            
+            print(f"🎲 RandomSquare: Nut pos: {nut_pos}, Cube pos: {new_pos}")
 
             # Apply to body and (optionally) the geom
             try:
@@ -89,8 +97,9 @@ class RandomSquare(AffordanceSquare):
                 pass
 
             self.sim.forward()
-        except Exception:
+        except Exception as e:
             # If any name lookup fails, just proceed with base position
+            # print(f"🎲 RandomSquare: Failed to position cube on nut: {e}")
             pass
 
         return obs

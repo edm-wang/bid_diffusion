@@ -24,7 +24,7 @@ if __name__ == '__main__':
         custom_output_dir = f'eval/expert/{datetime.now().strftime("%H%M%S")}'
         print(f"🎲 ExpertDemoCustom: Custom output directory: {custom_output_dir}")
         sys.argv.extend(['-o', custom_output_dir])
-        sys.argv.extend(['-n', 2])
+        sys.argv.extend(['-n', 50])
     expert_main()
 
 

@@ -56,7 +56,7 @@ class AffordanceSquare(NutAssemblySquare):
                 friction=(1.0, 0.005, 0.0001),
             )
             
-            # Set the cube position
+            # Set the cube position (will be updated in reset() to be on top of square nut)
             cube_obj = cube.get_obj()
             cube_obj.set('pos', f"{self._cube_pos[0]} {self._cube_pos[1]} {self._cube_pos[2]}")
             # Ensure the cube does NOT add DOFs: remove any joints so it is welded/static
@@ -66,6 +66,39 @@ class AffordanceSquare(NutAssemblySquare):
             self.model.merge_objects([cube])
             
             # debug logging removed
+    
+    def reset(self):
+        """Reset the environment and position the cube on top of the square nut."""
+        obs = super().reset()
+        
+        # Position the cube on top of the square nut
+        try:
+            # Get square nut position
+            nut_pos = self.sim.data.body_xpos[self.obj_body_id['SquareNut']].copy()
+            
+            # Place cube on top of the square nut
+            cube_pos = np.array([
+                nut_pos[0],
+                nut_pos[1], 
+                nut_pos[2] + 0.05  # 5cm above the square nut
+            ])
+            
+            # Apply to body and geom
+            try:
+                body_id = self.sim.model.body_name2id('extra_cube_main')
+                self.sim.model.body_pos[body_id] = cube_pos
+                
+                # Also update geom position
+                geom_id = self.sim.model.geom_name2id('extra_cube_g0')
+                self.sim.model.geom_pos[geom_id] = cube_pos
+                
+                self.sim.forward()
+            except Exception:
+                pass
+        except Exception:
+            pass
+            
+        return obs
     
     def get_extra_cube_position(self):
         """Get the position of the extra cube."""

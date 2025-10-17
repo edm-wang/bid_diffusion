@@ -36,6 +36,8 @@ from diffusion_policy.gym_util.async_vector_env import AsyncVectorEnv
 from diffusion_policy.gym_util.sync_vector_env import SyncVectorEnv
 from diffusion_policy.gym_util.multistep_wrapper import MultiStepWrapper
 from diffusion_policy.gym_util.video_recording_wrapper import VideoRecordingWrapper, VideoRecorder
+from diffusion_policy.gym_util.gif_recording_wrapper import GIFRecordingWrapper
+from diffusion_policy.real_world.gif_recorder import GIFRecorder
 from diffusion_policy.model.common.rotation_transformer import RotationTransformer
 
 from diffusion_policy.policy.base_image_policy import BaseImagePolicy
@@ -471,6 +473,9 @@ class SquareSideScriptedPolicy(SmoothScriptedPolicy):
         else:
             grasp_location = 'handle'
 
+        # Store grasp location for video naming
+        self._current_grasp_location = grasp_location
+
         # Calculate grasp rotation
         print(f"Grasping {grasp_location}")
 
@@ -598,7 +603,7 @@ def create_robomimic_env():
     # hard reset doesn't influence lowdim env
     # robomimic_env.env.hard_reset = False
     env = MultiStepWrapper(
-            VideoRecordingWrapper(
+            GIFRecordingWrapper(
                 RobomimicLowdimWrapper(
                     env=env,
                     obs_keys=obs_keys,
@@ -606,13 +611,9 @@ def create_robomimic_env():
                     render_hw=[cam_h, cam_w],
                     render_camera_name='agentview'
                 ),
-                video_recoder=VideoRecorder.create_h264(
+                gif_recorder=GIFRecorder(
                     fps=fps,
-                    codec='h264',
-                    input_pix_fmt='rgb24',
-                    crf=crf,
-                    thread_type='FRAME',
-                    thread_count=1
+                    scale=320  # GIF width
                 ),
                 file_path=None,
                 steps_per_render=steps_per_render
@@ -649,7 +650,7 @@ def create_policy(env, mode='both',
 # @click.option('-o', '--output_dir', default='data/uniform')
 @click.option('-o', '--output_dir', default='data/diverse')
 @click.option('-d', '--device', default='cuda:0')
-@click.option('-n', '--num_episodes', type=int, default=5)
+@click.option('-n', '--num_episodes', type=int, default=3)
 @click.option('-s', '--num_side', type=int, default=5)
 @click.option('--seed', type=int, default=0)
 @click.option('--num_trajectories', type=int, default=1)
@@ -717,16 +718,16 @@ def main(output_dir, device, num_episodes, num_side, seed, num_trajectories, ena
 
                 print(f"🎬 Episode {ep_num}, Attempt {attempt + 1}/5")
                 
-                # Set up video recording for this specific attempt
-                if ep_num < 5:
+                # Set up GIF recording for this specific attempt
+                if ep_num < 999:
                     filename = pathlib.Path(output_dir).joinpath(
-                            f"vids/episode{ep_num}_{traj_num}_attempt{attempt + 1}.mp4")
+                            f"vids/episode{ep_num}_{traj_num}_attempt{attempt + 1}.gif")
                     filename.parent.mkdir(parents=False, exist_ok=True)
                     filename = str(filename)
                     env.env.file_path = filename
                     # Stop any previous recording to start fresh
-                    assert isinstance(env.env, VideoRecordingWrapper)
-                    env.env.video_recoder.stop()
+                    assert isinstance(env.env, GIFRecordingWrapper)
+                    env.env.gif_recorder.stop()
                 else:
                     env.env.file_path = None
                 
