@@ -38,9 +38,9 @@ from diffusion_policy.gym_util.sync_vector_env import SyncVectorEnv
 from diffusion_policy.gym_util.multistep_wrapper import MultiStepWrapper
 from diffusion_policy.gym_util.video_recording_wrapper import VideoRecordingWrapper, VideoRecorder
 from diffusion_policy.gym_util.gif_recording_wrapper import GIFRecordingWrapper
-from diffusion_policy.gym_util.debug_gif_recording_wrapper import DebugGIFRecordingWrapper
+from dev.recovery.debug_gif_recording_wrapper import DebugGIFRecordingWrapper
 from diffusion_policy.real_world.gif_recorder import GIFRecorder
-from diffusion_policy.real_world.debug_gif_recorder import DebugGIFRecorder
+from dev.recovery.debug_gif_recorder import DebugGIFRecorder
 from diffusion_policy.model.common.rotation_transformer import RotationTransformer
 
 from diffusion_policy.policy.base_image_policy import BaseImagePolicy
@@ -87,6 +87,7 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         self._max_attempts = 5
         self._in_recovery = False
         self._should_break = False
+        self._failed_strategies = set()  # Track failed grasp strategies
         
         # Initialize with same parameters as original
         super().__init__(env, enable_modes=enable_modes, enable_noise=enable_noise, **kwargs)
@@ -96,6 +97,14 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         self._attempt_count = 0
         # Call parent reset to get original trajectory generation
         super().reset()
+        
+        # Store the current strategy from the parent's trajectory generation
+        if hasattr(self, '_current_grasp_location'):
+            self._current_strategy = self._current_grasp_location
+        elif hasattr(self, 'grasp_location'):
+            self._current_strategy = self.grasp_location
+        
+        print(f"🔄 Initial strategy set to: {self._current_strategy}")
         
         # Store the initial gripper position for recovery
         initial_obs = self.env.env.env.env.get_observation()
@@ -108,6 +117,85 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         # Update debug info
         self._update_debug_info()
 
+    def soft_restart_from_here(self, *, warmup_steps: int = 20, next_strategy: str = None):
+        """
+        Rebuild the whole expert plan and splice a short 'bridge' from the current EEF pose
+        to the first approach waypoint. No separate recovery queue needed.
+        """
+        print(f"🔄 Soft restart with warmup_steps={warmup_steps}, next_strategy={next_strategy}")
+        
+        # 1) Read current EEF pose from sim
+        obs = self.env.env.env.env.get_observation()
+        cur_pos = obs['robot0_eef_pos'].copy()
+        cur_quat = obs['robot0_eef_quat'].copy()
+        cur_euler = R.from_quat(cur_quat).as_euler('xyz')
+        cur_euler = np.array([cur_euler[0], cur_euler[1], cur_euler[2]])
+
+        # safety: clamp Z up a bit if under the table; optional
+        cur_pos[2] = max(cur_pos[2], 0.05)
+
+        # 2) Optionally force a specific grasp strategy (or leave your random logic)
+        if next_strategy is not None:
+            self.grasp_location = next_strategy
+            self._current_strategy = next_strategy
+
+        # 3) Rebuild the canonical main trajectory starting at t=0 (your existing method)
+        self.generate_trajectory_from_scratch()
+
+        # First real waypoint in your trajectory is the 'approach' point:
+        first_wp = self.trajectory[0]['action'].copy()
+        first_t  = self.trajectory[0]['t']  # should be 0 in your code
+        
+        # Make sure we have a proper time difference
+        if first_t == 0:
+            # If the first waypoint is at t=0, we need to adjust it
+            self.trajectory[0]['t'] = 1
+            first_t = 1
+
+        # 4) Build a 2-point bridge in front:
+        #    wp0 = current pose (open gripper), wp1 = first approach (open gripper) at t=warmup_steps
+        bridge_start = np.concatenate([cur_pos, np.array([cur_euler[0], np.pi, cur_euler[2], -1.0])])
+        bridge_goal  = first_wp.copy()
+        bridge_goal[6] = -1.0  # open during approach
+
+        bridge = [
+            {"t": 0,                 "action": bridge_start},
+            {"t": warmup_steps,      "action": bridge_goal  }
+        ]
+        
+        # Ensure we have a proper time difference for interpolation
+        if warmup_steps <= 1:
+            warmup_steps = 2
+            bridge[1]["t"] = warmup_steps
+
+        # 5) Shift all your existing waypoints by +warmup_steps
+        shifted = []
+        for item in self.trajectory:
+            shifted.append({"t": item["t"] + warmup_steps, "action": item["action"]})
+
+        # 6) Replace trajectory with bridge + shifted original
+        self.trajectory = bridge + shifted
+
+        # Fix segments: prepend two 'approach' labels, then keep yours
+        self.trajectory_segments = (["approach", "approach"] + self.trajectory_segments)
+
+        # 7) Reset interpolator & noise state so parent.predict_action() smoothly interpolates
+        self.step_num = 0
+        self.last_t = 0
+        self.last_action = bridge_start.copy()
+        self.actions_history = []
+        if hasattr(self, "noise_injector"):
+            self.noise_injector.reset()
+
+        # 8) Recompute waypoints cache for noise
+        self.trajectory_waypoints = [it["action"] for it in self.trajectory]
+        
+        print(f"🔍 DEBUG: Soft restart complete - trajectory length: {len(self.trajectory)}, first waypoint: {self.trajectory[0]['action'][:3]}")
+        
+        # Update debug info
+        self._update_debug_info()
+        return True
+
     def try_new_strategy(self):
         """Try a new grasping strategy without resetting the environment"""
         self._attempt_count += 1
@@ -116,47 +204,26 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
             return False  # No more attempts allowed
             
         print(f"🔄 Retrying with new strategy...")
-        print(f"🔍 DEBUG: Before reset - step_num: {getattr(self, 'step_num', 'NOT_SET')}, trajectory length: {len(getattr(self, 'trajectory', []))}")
         
-        # Reset the main trajectory completely (like the original reset)
-        # Reset the trajectory and step counter manually
-        print(f"🔍 DEBUG: Resetting trajectory and step_num...")
-        self.trajectory = []
-        self.trajectory_segments = []
-        self.step_num = 0
-        self.last_t = 0
+        # Pick next strategy (super simple cycle)
+        available_strategies = ["handle", "right", "left"]
+        next_strategy = None
         
-        print(f"🔍 DEBUG: After reset - step_num: {self.step_num}, trajectory length: {len(self.trajectory)}")
+        # Try each strategy in order, skipping failed ones
+        for candidate in available_strategies:
+            if candidate not in self._failed_strategies:
+                next_strategy = candidate
+                print(f"🔄 Selected strategy: {next_strategy}")
+                break
         
-        # Reset noise injector
-        if hasattr(self, 'noise_injector'):
-            print(f"🔍 DEBUG: Resetting noise injector...")
-            self.noise_injector.reset()
+        if next_strategy is None:
+            # All strategies failed, reset and try again
+            print(f"🔄 All strategies failed, resetting and trying 'right'")
+            self._failed_strategies.clear()
+            next_strategy = "right"
         
-        # Reset actions history
-        if hasattr(self, 'actions_history'):
-            print(f"🔍 DEBUG: Resetting actions history...")
-            self.actions_history = []
-        
-        # Then generate the new strategy trajectory
-        print(f"🔍 DEBUG: About to call generate_trajectory()...")
-        self.generate_trajectory_from_scratch()
-        print(f"🔍 DEBUG: After generate_trajectory() - step_num: {self.step_num}, trajectory length: {len(self.trajectory)}")
-        
-        # Print first few trajectory waypoints for debugging
-        if len(self.trajectory) > 0:
-            print(f"🔍 DEBUG: First 3 trajectory waypoints:")
-            for i, waypoint in enumerate(self.trajectory[:3]):
-                print(f"  Waypoint {i}: t={waypoint['t']}, action={waypoint['action'][:3]}")
-        
-        # Set trajectory waypoints like the parent does
-        if hasattr(self, 'trajectory'):
-            self.trajectory_waypoints = [item['action'] for item in self.trajectory]
-            print(f"🔍 DEBUG: Set trajectory_waypoints with {len(self.trajectory_waypoints)} waypoints")
-        
-        # Update debug info
-        self._update_debug_info()
-        return True
+        # Soft restart right here — no environment reset
+        return self.soft_restart_from_here(warmup_steps=20, next_strategy=next_strategy)
     
     def generate_trajectory_from_scratch(self):
         """Generate a fresh trajectory starting from t=0 instead of t=50."""
@@ -173,6 +240,25 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         # Get current grasp location and angle from parent class
         grasp_location = getattr(self, 'grasp_location', 'right')  # Default to 'right' if not set
         angle = getattr(self, 'angle', 0.0)  # Default to 0.0 if not set
+        
+        # If this strategy has failed before, try a different one
+        if grasp_location in self._failed_strategies:
+            print(f"🔄 Strategy '{grasp_location}' has failed before, trying a different approach...")
+            # Try different strategies in order of preference
+            available_strategies = ['handle', 'right', 'left']
+            for strategy in available_strategies:
+                if strategy not in self._failed_strategies:
+                    grasp_location = strategy
+                    print(f"🔄 Switching to strategy: {grasp_location}")
+                    break
+            else:
+                print(f"⚠️ All strategies have been tried, using original: {grasp_location}")
+        
+        # Store the current strategy for potential failure tracking
+        self._current_strategy = grasp_location
+        
+        # Also set the grasp_location attribute for the parent class
+        self.grasp_location = grasp_location
         
         # Calculate positions (same as original)
         pick_rot = nut_rot
@@ -316,16 +402,45 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         print(f"🔄 Generated recovery trajectory with {len(self.recovery_trajectory)} waypoints")
     
     def predict_action(self, obs):
-        """Enhanced predict_action that handles break-out logic."""
-        print(f"🔍 DEBUG: predict_action called - step_num: {getattr(self, 'step_num', 'NOT_SET')}, trajectory length: {len(getattr(self, 'trajectory', []))}")
+        """Enhanced predict_action that uses parent's logic."""
+        # print(f"🔍 DEBUG: predict_action called - step_num: {getattr(self, 'step_num', 'NOT_SET')}, trajectory length: {len(getattr(self, 'trajectory', []))}")
         
-        # Check if we should break out before transport phase
-        if self._should_break_before_transport():
-            print("🔄 Breaking out before transport phase - attempt failed")
+        # Check if we should break out after lift phase
+        if self._should_break_after_lift():
+            print(f"🔄 Breaking out after lift phase - attempt failed")
             return self._break_out_of_loop()
         
         # Use the parent's interpolation logic (this handles everything correctly)
         return super().predict_action(obs)
+    
+    def _should_break_after_lift(self):
+        """Check if we should break out after the lift phase (before reorient)."""
+        if not hasattr(self, 'trajectory') or not self.trajectory:
+            return False
+        
+        current_segment = self.get_current_segment()
+        
+        # Break out after lift, before reorient
+        if current_segment == 'reorient':
+            print(f"🔄 Detected reorient phase - breaking out to restart attempt")
+            return True
+        
+        return False
+    
+    def _break_out_of_loop(self):
+        """Break out of the current loop and signal for a new attempt."""
+        # Mark the current strategy as failed
+        if hasattr(self, '_current_strategy'):
+            self._failed_strategies.add(self._current_strategy)
+            print(f"❌ Marking strategy '{self._current_strategy}' as failed")
+            print(f"📊 Failed strategies so far: {self._failed_strategies}")
+        
+        # Set a special flag to indicate we should break out
+        self._should_break = True
+        print("🔄 Setting break flag - will restart with new attempt")
+        
+        # Return a zero action to stop execution
+        return np.zeros((1, 7))
     
     
     def _segment_for_time(self, t):
@@ -349,7 +464,7 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         if not hasattr(self, 'trajectory') or not self.trajectory:
             return False
         
-        current_segment = self._segment_for_time(self.step_num)
+        current_segment = self.get_current_segment()
         
         # Break out after lift and reorient, before transport
         if current_segment == 'transport':
@@ -360,6 +475,12 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
     
     def _break_out_of_loop(self):
         """Break out of the current loop and signal for a new attempt."""
+        # Mark the current strategy as failed
+        if hasattr(self, '_current_strategy'):
+            self._failed_strategies.add(self._current_strategy)
+            print(f"❌ Marking strategy '{self._current_strategy}' as failed")
+            print(f"📊 Failed strategies so far: {self._failed_strategies}")
+        
         # Set a special flag to indicate we should break out
         self._should_break = True
         print("🔄 Setting break flag - will restart with new attempt")
@@ -372,45 +493,20 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         """Update debug information in the environment wrapper."""
         if hasattr(self.env, 'set_debug_info'):
             mode = "Recovery" if self._in_recovery else "Grasping"
-            grasp_position = getattr(self, '_current_grasp_location', 'Unknown')
+            grasp_position = getattr(self, '_current_strategy', getattr(self, 'grasp_location', 'Unknown'))
+            attempt = f"{self._attempt_count + 1}/5"
             
-            # Get current robot position
-            try:
-                robot_pos = self.env.env.env.env.get_observation()['robot0_eef_pos']
-                robot_pos_str = f"[{robot_pos[0]:.2f},{robot_pos[1]:.2f},{robot_pos[2]:.2f}]"
-            except:
-                robot_pos_str = "Unknown"
+            # Get current segment using the parent's method
+            current_segment = self.get_current_segment()
             
-            # Get trajectory information
-            if self._in_recovery:
-                trajectory_info = f"Recovery: {len(self.recovery_trajectory) if hasattr(self, 'recovery_trajectory') else 0} waypoints"
-            else:
-                # Get current segment and waypoint info
-                current_segment = "Unknown"
-                if hasattr(self, 'get_current_segment'):
-                    current_segment = self.get_current_segment()
-                
-                waypoint_info = "Unknown"
-                if hasattr(self, 'trajectory') and len(self.trajectory) > 0:
-                    current_t = getattr(self, 'step_num', 0)
-                    for i, waypoint in enumerate(self.trajectory):
-                        if current_t <= waypoint['t']:
-                            target_pos = waypoint['action'][:3]
-                            waypoint_info = f"wp{i+1}: [{target_pos[0]:.2f},{target_pos[1]:.2f},{target_pos[2]:.2f}]"
-                            break
-                
-                trajectory_info = f"{current_segment}: {waypoint_info}"
-            
-            # Get step count
-            step_count = getattr(self, 'step_num', 0)
+            # Console debug printout to verify what's being displayed
+            print(f"📺 VIDEO OVERLAY: Mode={mode}, Grasp={grasp_position}, Segment={current_segment}, Attempt={attempt}")
             
             self.env.set_debug_info(
                 mode=mode,
                 grasp_position=grasp_position,
-                attempt=f"{self._attempt_count + 1}/5",
-                step_count=str(step_count),
-                trajectory_info=trajectory_info,
-                robot_position=robot_pos_str
+                segment=current_segment,
+                attempt=attempt
             )
 
 @click.command()
@@ -488,7 +584,23 @@ def main(output_dir, device, num_episodes, num_side, seed):
             
             for step in range(max_steps):
                 # Update debug info before each step
-                policy._update_debug_info()
+                if step % 10 == 0:  # Print every 10 steps to reduce console clutter
+                    policy._update_debug_info()
+                elif not hasattr(policy.env, 'set_debug_info'):
+                    # If no video recording, update every step for debug
+                    policy._update_debug_info()
+                else:
+                    # Still update video overlay every frame, just don't print to console
+                    mode = "Recovery" if policy._in_recovery else "Grasping"
+                    grasp_position = getattr(policy, '_current_strategy', getattr(policy, 'grasp_location', 'Unknown'))
+                    attempt_str = f"{policy._attempt_count + 1}/5"
+                    current_segment = policy.get_current_segment()
+                    policy.env.set_debug_info(
+                        mode=mode,
+                        grasp_position=grasp_position,
+                        segment=current_segment,
+                        attempt=attempt_str
+                    )
                 
                 action = policy.predict_action(obs)
                 
@@ -512,6 +624,26 @@ def main(output_dir, device, num_episodes, num_side, seed):
                     success = True
                     break
                 
+                # Check for early failure after lift phase
+                # If we've completed lift but the gripper doesn't have the object, restart
+                current_segment = policy.get_current_segment()
+                if current_segment == 'reorient' or current_segment == 'transport':
+                    # Check if we're holding the object
+                    # In Robosuite, if the object is held, it should be close to the gripper
+                    try:
+                        robot_pos = obs['robot0_eef_pos']
+                        # Get nut position from observation
+                        nut_pos = obs['object'][:3]
+                        distance = np.linalg.norm(robot_pos - nut_pos)
+                        
+                        # If the nut is far from the gripper, we failed to grasp it
+                        if distance > 0.15:  # 15cm threshold
+                            print(f"❌ EARLY FAILURE DETECTED: Nut dropped! Distance: {distance:.3f}m")
+                            print(f"🔄 Restarting with new strategy after lift phase")
+                            break
+                    except:
+                        pass
+                
                 # Check if we've completed the trajectory (both recovery and main)
                 # Exit the execution loop when the main trajectory is complete
                 if len(policy.trajectory) == 0:
@@ -520,7 +652,7 @@ def main(output_dir, device, num_episodes, num_side, seed):
             
             if not success:
                 print(f"❌ FAILED - Attempt {attempt + 1} completed")
-                print(f"🔄 Retrying with new strategy...")
+                print("🔄 Retrying with new strategy...")
             
             attempt += 1
         
