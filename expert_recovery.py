@@ -140,6 +140,20 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
             self._current_strategy = next_strategy
 
         # 3) Rebuild the canonical main trajectory starting at t=0 (your existing method)
+        # Let physics settle briefly by holding current pose before re-reading target peg pose
+        try:
+            for _ in range(5):
+                cur = self.env.env.env.env.get_observation()
+                cur_pos = cur['robot0_eef_pos']
+                cur_quat = cur['robot0_eef_quat']
+                rotvec = R.from_quat(cur_quat).as_rotvec()
+                hold = np.zeros((1, 7))
+                hold[0, :3] = cur_pos
+                hold[0, 3:6] = rotvec
+                hold[0, 6] = -1.0
+                _obs, _, _, _ = self.env.step(hold)
+        except Exception:
+            pass
         self.generate_trajectory_from_scratch()
 
         # First real waypoint in your trajectory is the 'approach' point:
@@ -234,8 +248,12 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         nut_ori = self.env.env.env.env.env.sim.data.body_xmat[self.env.env.env.env.env.obj_body_id['SquareNut']].reshape(3, 3)
         nut_rot = R.from_matrix(nut_ori).as_euler('xyz')[2]
         
-        # Get peg position
+        # Get peg position (log multiple times to detect any settling shift)
         peg_pos = np.array(self.env.env.env.env.env.sim.data.body_xpos[self.env.env.env.env.env.peg1_body_id])
+        try:
+            print(f"🔎 Peg pos (pre-plan): {peg_pos}")
+        except Exception:
+            pass
         
         # Get current grasp location and angle from parent class
         grasp_location = getattr(self, 'grasp_location', 'right')  # Default to 'right' if not set
@@ -260,13 +278,24 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         # Also set the grasp_location attribute for the parent class
         self.grasp_location = grasp_location
         
-        # Calculate positions (same as original)
-        pick_rot = nut_rot
-        grasp_pos = nut_pos.copy()
-        grasp_pos[2] -= 0.02
+        # Calculate positions (exact same as expert_demo.py)
+        # Calculate grasp rotation (exact same logic as expert_demo.py)
+        if -np.pi/2 < nut_rot < np.pi/2:
+            pick_rot = nut_rot
+            angle = 0
+        elif nut_rot > np.pi/2:
+            pick_rot = nut_rot - np.pi
+            angle = np.pi
+        else:
+            pick_rot = nut_rot + np.pi
+            angle = np.pi
         
-        above_nut_pos = nut_pos.copy()
-        above_nut_pos[2] += .15
+        # Calculate grasp position (exact same as expert_demo.py)
+        grasp_pos = nut_pos.copy()
+        grasp_pos[2] -= 0.062
+        
+        above_nut_pos = grasp_pos.copy()
+        above_nut_pos[2] += .2
         
         above_peg_pos = peg_pos.copy()
         above_peg_pos[2] += .25
@@ -347,10 +376,19 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
             self.trajectory_segments.append('place_descent')
         
         # Release and retract
-        self.trajectory.append({"t": t+1, "action": np.concatenate([top_peg_pos, np.array([0., 3.14159, angle, -1.])])})
+        release_time = t + 1
+        retract_time = t + 80  # Increased to 50 to give more time for release (like expert_demo.py)
+        print(f"🔍 DEBUG: Release at t={release_time}, Retract at t={retract_time}")
+        
+        self.trajectory.append({"t": release_time, "action": np.concatenate([top_peg_pos, np.array([0., 3.14159, angle, -1.])])})
         self.trajectory_segments.append('release')
-        self.trajectory.append({"t": t+50, "action": np.concatenate([above_nut_pos, np.array([0., 3.14159, angle, -1.])])})
+        self.trajectory.append({"t": retract_time, "action": np.concatenate([above_nut_pos, np.array([0., 3.14159, angle, -1.])])})
         self.trajectory_segments.append('retract')
+        
+        # Debug: Print the last few waypoints to verify release is there
+        print(f"🔍 DEBUG: Last 3 waypoints:")
+        for i, (wp, seg) in enumerate(zip(self.trajectory[-3:], self.trajectory_segments[-3:])):
+            print(f"  {i}: t={wp['t']}, segment={seg}, gripper={wp['action'][6]}")
         
         print(f"🔍 DEBUG: Generated trajectory with {len(self.trajectory)} waypoints starting from t=0")
         
@@ -405,13 +443,73 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         """Enhanced predict_action that uses parent's logic."""
         # print(f"🔍 DEBUG: predict_action called - step_num: {getattr(self, 'step_num', 'NOT_SET')}, trajectory length: {len(getattr(self, 'trajectory', []))}")
         
+        # Check if trajectory is empty (completed)
+        if not hasattr(self, 'trajectory') or not self.trajectory:
+            print(f"🎯 Trajectory completed - returning zero action")
+            return np.zeros((1, 7))
+        
         # Check if we should break out after lift phase
         if self._should_break_after_lift():
             print(f"🔄 Breaking out after lift phase - attempt failed")
             return self._break_out_of_loop()
         
-        # Use the parent's interpolation logic (this handles everything correctly)
-        return super().predict_action(obs)
+        # Custom trajectory execution that handles empty trajectories
+        return self._execute_trajectory(obs)
+    
+    def _execute_trajectory(self, obs):
+        """Execute trajectory using the exact same logic as expert_demo.py"""
+        # Check if trajectory is empty
+        if not self.trajectory:
+            return np.zeros((1, 7))
+        
+        # Use the EXACT same logic as expert_demo.py
+        if self.step_num == self.trajectory[0]["t"]:
+            current_segment = self.trajectory_segments[0] if self.trajectory_segments else "unknown"
+            print(f"🔍 DEBUG: Reached waypoint at step {self.step_num}, segment: {current_segment}")
+            self.last_action = self.trajectory[0]['action']
+            self.last_t = self.trajectory[0]['t']
+            self.trajectory.pop(0)
+            if self.trajectory_segments:
+                self.trajectory_segments.pop(0)
+        
+        # Check if trajectory is now empty after popping
+        if not self.trajectory:
+            return np.zeros((1, 7))
+        
+        # Interpolate between last action and next waypoint (exact same as expert_demo.py)
+        action = self.last_action + (self.trajectory[0]['action'] - self.last_action)*(self.step_num - self.last_t)/(self.trajectory[0]["t"] - self.last_t)
+        
+        # Apply noise if enabled (exact same as expert_demo.py)
+        if self.noise_injector.enabled and len(self.actions_history) > 0:
+            max_steps = 500  # Maximum steps from the environment setup
+            trajectory_progress = min(self.step_num / max_steps, 1.0)
+            
+            # Get previous action and gripper state
+            previous_action = self.actions_history[-1] if self.actions_history else None
+            previous_gripper = previous_action[6] if previous_action is not None else 0.0
+            
+            # Get current segment
+            current_segment = self.get_current_segment()
+            
+            # Apply noise with segment information
+            action = self.noise_injector.inject_noise(
+                action=action,
+                waypoints=self.trajectory_waypoints,
+                trajectory_progress=trajectory_progress,
+                previous_action=previous_action,
+                previous_gripper=previous_gripper,
+                segment_name=current_segment
+            )
+        
+        # Store action for history
+        self.actions_history.append(action.copy())
+        
+        # Convert to proper format and apply rotation transformation (exact same as expert_demo.py)
+        action = action.reshape((1,7))
+        action[0][3:6] = self.rotation_transformer.forward(action[:,3:6].reshape((1,3)))
+        
+        self.step_num += 1
+        return action
     
     def _should_break_after_lift(self):
         """Check if we should break out after the lift phase (before reorient)."""
@@ -420,7 +518,7 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         
         current_segment = self.get_current_segment()
         
-        # Only break out if we're in reorient phase AND the grasp failed
+        # Only check during reorient phase - once we're past reorient, we're committed to the full trajectory
         if current_segment == 'reorient':
             # Check if the grasp was successful by looking at the object position
             # If the object is close to the gripper, the grasp was successful
@@ -441,6 +539,7 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
                 print(f"🔄 Cannot check grasp success, assuming failure and breaking out")
                 return True
         
+        # For all other phases (transport, place_descent, release), don't break out
         return False
     
     def _break_out_of_loop(self):
@@ -528,7 +627,7 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
 @click.command()
 @click.option('-o', '--output_dir', default=f'eval/expert_recovery/{datetime.now().strftime("%H%M%S")}')
 @click.option('-d', '--device', default='cuda:0')
-@click.option('-n', '--num_episodes', type=int, default=1)
+@click.option('-n', '--num_episodes', type=int, default=5)
 @click.option('-s', '--num_side', type=int, default=3)
 @click.option('--seed', type=int, default=0)
 def main(output_dir, device, num_episodes, num_side, seed):
@@ -562,6 +661,20 @@ def main(output_dir, device, num_episodes, num_side, seed):
         env_seed = seed + ep_num
         env.seed(env_seed)
         obs = env.reset()
+        # Let physics settle briefly by commanding a hold-at-current-pose action
+        try:
+            for _ in range(10):
+                cur = env.env.env.env.get_observation()
+                cur_pos = cur['robot0_eef_pos']
+                cur_quat = cur['robot0_eef_quat']
+                rotvec = R.from_quat(cur_quat).as_rotvec()
+                hold = np.zeros((1, 7))
+                hold[0, :3] = cur_pos
+                hold[0, 3:6] = rotvec
+                hold[0, 6] = -1.0  # keep gripper open
+                obs, _, _, _ = env.step(hold)
+        except Exception:
+            pass
         policy.reset()
         
         episode_trajectory = {"obs": [], "actions": []}
@@ -596,7 +709,7 @@ def main(output_dir, device, num_episodes, num_side, seed):
             
             # Execute the trajectory
             step_count = 0
-            max_steps = 200  # Increased to allow for recovery + main trajectory
+            max_steps = 500  # Same as expert_demo.py to allow for full trajectory
             
             for step in range(max_steps):
                 # Update debug info before each step
@@ -640,25 +753,7 @@ def main(output_dir, device, num_episodes, num_side, seed):
                     success = True
                     break
                 
-                # Check for early failure after lift phase
-                # If we've completed lift but the gripper doesn't have the object, restart
-                current_segment = policy.get_current_segment()
-                if current_segment == 'reorient' or current_segment == 'transport':
-                    # Check if we're holding the object
-                    # In Robosuite, if the object is held, it should be close to the gripper
-                    try:
-                        robot_pos = obs['robot0_eef_pos']
-                        # Get nut position from observation
-                        nut_pos = obs['object'][:3]
-                        distance = np.linalg.norm(robot_pos - nut_pos)
-                        
-                        # If the nut is far from the gripper, we failed to grasp it
-                        if distance > 0.15:  # 15cm threshold
-                            print(f"❌ EARLY FAILURE DETECTED: Nut dropped! Distance: {distance:.3f}m")
-                            print(f"🔄 Restarting with new strategy after lift phase")
-                            break
-                    except:
-                        pass
+                # Old failure detection logic removed - now handled by _should_break_after_lift() method
                 
                 # Check if we've completed the trajectory (both recovery and main)
                 # Exit the execution loop when the main trajectory is complete
