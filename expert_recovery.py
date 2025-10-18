@@ -420,10 +420,26 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         
         current_segment = self.get_current_segment()
         
-        # Break out after lift, before reorient
+        # Only break out if we're in reorient phase AND the grasp failed
         if current_segment == 'reorient':
-            print(f"🔄 Detected reorient phase - breaking out to restart attempt")
-            return True
+            # Check if the grasp was successful by looking at the object position
+            # If the object is close to the gripper, the grasp was successful
+            try:
+                obs = self.env.env.env.env.get_observation()
+                robot_pos = obs['robot0_eef_pos']
+                nut_pos = obs['object'][:3]
+                distance = np.linalg.norm(robot_pos - nut_pos)
+                
+                if distance > 0.1:  # 10cm threshold - object is far from gripper
+                    print(f"🔄 Grasp failed - object distance: {distance:.3f}m, breaking out")
+                    return True
+                else:
+                    print(f"✅ Grasp successful - object distance: {distance:.3f}m, continuing")
+                    return False
+            except:
+                # If we can't check distance, assume failure and break out
+                print(f"🔄 Cannot check grasp success, assuming failure and breaking out")
+                return True
         
         return False
     
@@ -527,7 +543,7 @@ def main(output_dir, device, num_episodes, num_side, seed):
 
     # create environment
     env = create_env()
-    policy = RecoverySquareSideScriptedPolicy(env, enable_modes=True, enable_noise=True)
+    policy = RecoverySquareSideScriptedPolicy(env, enable_modes=True, enable_noise=False)
 
     # collect trajectories
     trajectories = []
