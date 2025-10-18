@@ -82,3 +82,4 @@ class GIFRecorder:
         return self.is_recording
 
 
+
