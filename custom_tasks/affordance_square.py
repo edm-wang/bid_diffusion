@@ -67,20 +67,53 @@ class AffordanceSquare(NutAssemblySquare):
             
             # debug logging removed
     
+    def _setup_references(self):
+        """Setup references after simulation is created - position cube for first episode."""
+        # Call parent setup first
+        super()._setup_references()
+        
+        # Position the cube beside the square nut for the first episode
+        if self._add_cube_flag and hasattr(self, 'sim') and self.sim is not None:
+            try:
+                # Get square nut position
+                nut_pos = self.sim.data.body_xpos[self.obj_body_id['SquareNut']].copy()
+                
+                # Place cube beside the square nut (to the right side)
+                cube_pos = np.array([
+                    nut_pos[0] + 0.03,  # 3cm to the right of the square nut
+                    nut_pos[1], 
+                    nut_pos[2]  # Same height as the square nut
+                ])
+                
+                # Apply to body and geom
+                try:
+                    body_id = self.sim.model.body_name2id('extra_cube_main')
+                    self.sim.model.body_pos[body_id] = cube_pos
+                    
+                    # Also update geom position
+                    geom_id = self.sim.model.geom_name2id('extra_cube_g0')
+                    self.sim.model.geom_pos[geom_id] = cube_pos
+                    
+                    self.sim.forward()
+                except Exception:
+                    pass
+            except Exception:
+                pass
+    
     def reset(self):
-        """Reset the environment and position the cube on top of the square nut."""
+        """Reset the environment and position the cube beside the square nut."""
         obs = super().reset()
         
-        # Position the cube on top of the square nut
+        # Position the cube beside the square nut
         try:
             # Get square nut position
             nut_pos = self.sim.data.body_xpos[self.obj_body_id['SquareNut']].copy()
             
-            # Place cube on top of the square nut
+            # Place cube beside the square nut (to the right side)
             cube_pos = np.array([
-                nut_pos[0],
+                nut_pos[0] + 0.03,  # 3cm to the right of the square nut
                 nut_pos[1], 
-                nut_pos[2] + 0.05  # 5cm above the square nut
+                nut_pos[2]  # Same height as the square nut
             ])
             
             # Apply to body and geom
@@ -108,7 +141,8 @@ class AffordanceSquare(NutAssemblySquare):
                 for body_name in ['extra_cube', 'extra_cube_main']:
                     try:
                         cube_body_id = self.sim.model.body_name2id(body_name)
-                        return np.array(self.sim.data.body_xpos[cube_body_id])
+                        # Use model position which is updated in reset()
+                        return np.array(self.sim.model.body_pos[cube_body_id])
                     except:
                         continue
         except Exception as e:

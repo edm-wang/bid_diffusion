@@ -4,7 +4,7 @@ Enhanced GIF recording wrapper with debug overlay capabilities.
 
 import gym
 import numpy as np
-from dev.recovery.debug_gif_recorder import DebugGIFRecorder
+from diffusion_policy.gym_util.debug_gif_recorder import DebugGIFRecorder
 
 
 class DebugGIFRecordingWrapper(gym.Wrapper):
@@ -35,7 +35,7 @@ class DebugGIFRecordingWrapper(gym.Wrapper):
         self.current_grasp_position = 'Unknown'
         self.current_attempt = '0/5'
 
-    def set_debug_info(self, mode=None, grasp_position=None, segment=None, attempt=None, step_count=None, trajectory_info=None, robot_position=None, **kwargs):
+    def set_debug_info(self, mode=None, grasp_position=None, segment=None, attempt=None, step_count=None, trajectory_info=None, robot_position=None, nut_position=None, cube_position=None, grasp_position_xyz=None, **kwargs):
         """Set debug information for the next frame."""
         if mode is not None:
             self.current_mode = mode
@@ -51,17 +51,38 @@ class DebugGIFRecordingWrapper(gym.Wrapper):
             self.current_trajectory_info = trajectory_info
         if robot_position is not None:
             self.current_robot_position = robot_position
+        
+        # Store position data
+        if nut_position is not None:
+            self.current_nut_position = nut_position
+        if cube_position is not None:
+            self.current_cube_position = cube_position
+        if grasp_position_xyz is not None:
+            self.current_grasp_position_xyz = grasp_position_xyz
             
-        # Update the recorder with current debug info
-        self.gif_recorder.set_debug_info(
-            mode=getattr(self, 'current_mode', 'Grasping'),
-            grasp_position=self.current_grasp_position,
-            segment=getattr(self, 'current_segment', 'Unknown'),
-            attempt=self.current_attempt,
-            step_count=getattr(self, 'current_step_count', '0'),
-            trajectory_info=getattr(self, 'current_trajectory_info', 'Unknown'),
-            robot_position=getattr(self, 'current_robot_position', 'Unknown')
-        )
+        # Debug print to see what we're receiving
+        # print(f"🔍 WRAPPER: nut_position={nut_position}, cube_position={cube_position}, grasp_position_xyz={grasp_position_xyz}")
+            
+        # Update the recorder with current debug info - only pass position data if we have it
+        debug_kwargs = {
+            'mode': getattr(self, 'current_mode', 'Grasping'),
+            'grasp_position': self.current_grasp_position,
+            'segment': getattr(self, 'current_segment', 'Unknown'),
+            'attempt': self.current_attempt,
+            'step_count': getattr(self, 'current_step_count', '0'),
+            'trajectory_info': getattr(self, 'current_trajectory_info', 'Unknown'),
+            'robot_position': getattr(self, 'current_robot_position', 'Unknown'),
+        }
+        
+        # Only add position data if we have valid values
+        if nut_position is not None:
+            debug_kwargs['nut_position'] = nut_position
+        if cube_position is not None:
+            debug_kwargs['cube_position'] = cube_position
+        if grasp_position_xyz is not None:
+            debug_kwargs['grasp_position_xyz'] = grasp_position_xyz
+            
+        self.gif_recorder.set_debug_info(**debug_kwargs)
 
     def reset(self, **kwargs):
         obs = super().reset(**kwargs)

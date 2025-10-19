@@ -22,8 +22,8 @@ class RandomSquare(AffordanceSquare):
     def __init__(self, *args,
                  cube_pos=(-0.11337562, 0.16326553, 0.92),
                  cube_size=(0.02, 0.02, 0.02),
-                 cube_xy_jitter=0.02,
-                 cube_size_scale_range=(1.2, 1.8),
+                 cube_xy_jitter=0.0,  # DISABLED: No jitter for consistent debugging
+                 cube_size_scale_range=(1.0, 1.0),  # DISABLED: No size scaling for consistent debugging
                  rng_seed=None,
                  **kwargs):
         # print(f"🎲 RandomSquare: Initializing with cube_size={cube_size}, jitter={cube_xy_jitter}, scale_range={cube_size_scale_range}")
@@ -39,27 +39,62 @@ class RandomSquare(AffordanceSquare):
                          cube_size=tuple(self._base_cube_size.tolist()),
                          **kwargs)
 
+    def _setup_references(self):
+        """Ensure first-episode placement happens (before any reset())."""
+        super()._setup_references()
+        try:
+            nut_pos = self.sim.data.body_xpos[self.obj_body_id['SquareNut']].copy()
+
+            # Random jitter in XY
+            dx = self._rng.uniform(-self._cube_xy_jitter, self._cube_xy_jitter)
+            dy = self._rng.uniform(-self._cube_xy_jitter, self._cube_xy_jitter)
+
+            side_offset = 0.06  # 6 cm to the side of the nut
+            new_pos = np.array([
+                nut_pos[0] + side_offset + dx,
+                nut_pos[1] + dy,
+                nut_pos[2]
+            ])
+
+            try:
+                body_id = self.sim.model.body_name2id('extra_cube_main')
+                self.sim.model.body_pos[body_id] = new_pos
+            except Exception:
+                pass
+
+            try:
+                geom_id = self.sim.model.geom_name2id('extra_cube_g0')
+                self.sim.model.geom_pos[geom_id] = new_pos
+            except Exception:
+                pass
+
+            self.sim.forward()
+            print(f"🎲 RandomSquare._setup_references: Nut pos: {nut_pos}, Cube pos: {new_pos}")
+        except Exception:
+            pass
+
     def reset(self):
-        # print("🎲 RandomSquare: reset() called")
+        print("🎲 RandomSquare.reset() called")
         obs = super().reset()
         
-        # Get the square nut's current position and place cube on top of it
+        # Get the square nut's current position and place cube beside it
         try:
             # Get square nut position
             nut_pos = self.sim.data.body_xpos[self.obj_body_id['SquareNut']].copy()
-            
-            # Position cube on top of the square nut with some jitter
+
+            # Random jitter in XY
             dx = self._rng.uniform(-self._cube_xy_jitter, self._cube_xy_jitter)
             dy = self._rng.uniform(-self._cube_xy_jitter, self._cube_xy_jitter)
             
-            # Place cube on top of the square nut (nut is at height ~0.89, cube should be slightly above)
+            # Place cube beside the square nut (to the right side with jitter)
+            side_offset = 0.06  # 6 cm to the side of the nut
             new_pos = np.array([
-                nut_pos[0] + dx,
+                nut_pos[0] + side_offset + dx,
                 nut_pos[1] + dy, 
-                nut_pos[2] + 0.05  # 5cm above the square nut
+                nut_pos[2]  # Match nut height
             ])
             
-            print(f"🎲 RandomSquare: Nut pos: {nut_pos}, Cube pos: {new_pos}")
+            print(f"🎲 RandomSquare.reset: Nut pos: {nut_pos}, Cube pos: {new_pos}")
 
             # Apply to body and (optionally) the geom
             try:
@@ -70,7 +105,7 @@ class RandomSquare(AffordanceSquare):
             except Exception as e:
                 # print(f"🎲 RandomSquare: Failed to find/update body: {e}")
                 # List available body names for debugging
-                body_names = [self.sim.model.body(i).name for i in range(self.sim.model.nbody)]
+                # body_names = [self.sim.model.body(i).name for i in range(self.sim.model.nbody)]
                 # print(f"🎲 RandomSquare: Available bodies: {body_names}")
                 pass
 
