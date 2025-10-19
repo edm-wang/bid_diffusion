@@ -930,18 +930,60 @@ def main(output_dir, device, num_episodes, num_side, seed):
                             print(f"🔍 [PHYSICS]     Before: {model_pos_before_step}")
                             print(f"🔍 [PHYSICS]     After:  {model_pos_after_step}")
                         
-                        # Check parent relationship after step
-                        parent_id = sim.model.body_parentid[cube_body_id]
-                        if parent_id != 0:
-                            parent_pos_after = sim.data.body_xpos[parent_id].copy()
-                            computed_abs_after = parent_pos_after + model_pos_after_step
-                            print(f"🔍 [PHYSICS]   Parent[{parent_id}] after: {parent_pos_after}")
-                            print(f"🔍 [PHYSICS]   Computed absolute after: {computed_abs_after}")
+                        # *** KEY TEST: Check if qpos approach survives env.step() ***
+                        print(f"🔍 [PHYSICS] *** TESTING: Does qpos approach survive env.step()? ***")
+                        
+                        # Check qpos after env.step()
+                        cube_dofadr = sim.model.body_dofadr[cube_body_id]
+                        cube_dofnum = sim.model.body_dofnum[cube_body_id]
+                        qpos_after_step = sim.data.qpos[cube_dofadr:cube_dofadr + cube_dofnum].copy()
+                        print(f"🔍 [PHYSICS]   qpos after env.step(): {qpos_after_step}")
+                        
+                        # Extract position from qpos (format: [?, ?, x, y, z, ?])
+                        qpos_position = qpos_after_step[2:5]  # [x, y, z]
+                        print(f"🔍 [PHYSICS]   Position from qpos[2:5]: {qpos_position}")
+                        print(f"🔍 [PHYSICS]   Position from body_xpos: {cube_pos_after_step}")
+                        
+                        # Check if qpos and body_xpos are consistent
+                        if np.allclose(qpos_position, cube_pos_after_step, atol=1e-6):
+                            print(f"🔍 [PHYSICS] ✅ qpos and body_xpos are consistent")
+                        else:
+                            print(f"🔍 [PHYSICS] ❌ qpos and body_xpos are INCONSISTENT!")
+                            print(f"🔍 [PHYSICS]     qpos says: {qpos_position}")
+                            print(f"🔍 [PHYSICS]     body_xpos says: {cube_pos_after_step}")
+                        
+                        # Compare with expected position from AffordanceCube
+                        expected_pos = np.array([0.00571801, 0.18519657, 0.89])  # Updated target from debug
+                        if np.allclose(cube_pos_after_step, expected_pos, atol=0.01):
+                            print(f"🔍 [PHYSICS] ✅ SUCCESS! Cube position survived env.step()!")
+                            print(f"🔍 [PHYSICS] ✅ qpos approach is WORKING!")
+                        else:
+                            print(f"🔍 [PHYSICS] ❌ FAILED! Cube position was reset during env.step()")
+                            print(f"🔍 [PHYSICS] ❌ Expected: ~{expected_pos}")
+                            print(f"🔍 [PHYSICS] ❌ Got:      {cube_pos_after_step}")
                             
-                            if np.allclose(computed_abs_after, cube_pos_after_step, atol=1e-6):
-                                print(f"🔍 [PHYSICS] ✅ CONFIRMED: data_pos = parent_pos + model_pos")
+                            # Check if it's just physics simulation (small movement)
+                            distance_from_expected = np.linalg.norm(cube_pos_after_step - expected_pos)
+                            if distance_from_expected < 0.05:  # Within 5cm
+                                print(f"🔍 [PHYSICS] ⚠️  Small movement detected - likely physics simulation")
+                                print(f"🔍 [PHYSICS] ⚠️  Distance: {distance_from_expected:.4f}m")
                             else:
-                                print(f"🔍 [PHYSICS] ❌ Coordinate relationship broken!")
+                                print(f"🔍 [PHYSICS] ❌ Large movement - likely being reset by something else")
+                                print(f"🔍 [PHYSICS] ❌ Distance: {distance_from_expected:.4f}m")
+                        
+                        # Check distance from nut
+                        try:
+                            obj_body_id = env.env.env.env.env.obj_body_id
+                            nut_pos_after = sim.data.body_xpos[obj_body_id['SquareNut']].copy()
+                            distance_after = np.linalg.norm(nut_pos_after[:2] - cube_pos_after_step[:2])
+                            print(f"🔍 [PHYSICS]   Distance from nut after env.step(): {distance_after:.4f}m")
+                            
+                            if distance_after >= 0.1:
+                                print(f"🔍 [PHYSICS] ✅ Distance is good (>= 0.1m)")
+                            else:
+                                print(f"🔍 [PHYSICS] ❌ Distance too small (< 0.1m)")
+                        except Exception as e:
+                            print(f"🔍 [PHYSICS] Could not check distance: {e}")
                         
                     except Exception as e:
                         print(f"🔍 [PHYSICS] Could not check cube after step {i}: {e}")

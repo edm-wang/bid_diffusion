@@ -335,67 +335,178 @@ class AffordanceCube(NutAssemblySquare):
             except Exception as e:
                 print(f"🔍 [COORDINATE DEBUG] Error checking parent: {e}")
             
-            # Apply position to cube body and geom
+            # *** CORRECT APPROACH: Update qpos instead of body_pos ***
+            print(f"🔍 [QPOS UPDATE] ==========================================")
+            print(f"🔍 [QPOS UPDATE] Applying CORRECT method: updating qpos instead of body_pos")
+            
             try:
                 body_id = self.sim.model.body_name2id('extra_cube_main')
+                
+                # Get cube's DOF information
+                cube_dofadr = self.sim.model.body_dofadr[body_id]
+                cube_dofnum = self.sim.model.body_dofnum[body_id]
+                print(f"🔍 [QPOS UPDATE] Cube DOF address: {cube_dofadr}, DOF count: {cube_dofnum}")
+                
+                # Get current qpos for the cube
+                current_qpos = self.sim.data.qpos[cube_dofadr:cube_dofadr + cube_dofnum].copy()
+                print(f"🔍 [QPOS UPDATE] Current cube qpos: {current_qpos}")
+                
+                if cube_dofnum == 6:  # 6-DOF free joint: Need to figure out the format!
+                    print(f"🔍 [QPOS UPDATE] 6-DOF free joint detected")
+                    print(f"🔍 [QPOS UPDATE] Current qpos: {current_qpos}")
+                    print(f"🔍 [QPOS UPDATE] Current body_xpos: {self.sim.data.body_xpos[body_id]}")
+                    print(f"🔍 [QPOS UPDATE] Target position: {new_pos}")
+                    
+                    # *** DEBUG: Try to understand the qpos format ***
+                    print(f"🔍 [QPOS FORMAT DEBUG] Analyzing 6-DOF qpos format...")
+                    print(f"🔍 [QPOS FORMAT DEBUG] qpos[0] = {current_qpos[0]}")
+                    print(f"🔍 [QPOS FORMAT DEBUG] qpos[1] = {current_qpos[1]}")  
+                    print(f"🔍 [QPOS FORMAT DEBUG] qpos[2] = {current_qpos[2]}")
+                    print(f"🔍 [QPOS FORMAT DEBUG] qpos[3] = {current_qpos[3]}")
+                    print(f"🔍 [QPOS FORMAT DEBUG] qpos[4] = {current_qpos[4]}")
+                    print(f"🔍 [QPOS FORMAT DEBUG] qpos[5] = {current_qpos[5]}")
+                    
+                    # Check if any of these match the actual position
+                    actual_pos = self.sim.data.body_xpos[body_id]
+                    print(f"🔍 [QPOS FORMAT DEBUG] Actual position: {actual_pos}")
+                    
+                    # Test different interpretations
+                    if np.allclose(current_qpos[0:3], actual_pos, atol=1e-3):
+                        print(f"🔍 [QPOS FORMAT DEBUG] ✅ Format is [x, y, z, rx, ry, rz]")
+                        pos_indices = [0, 1, 2]
+                    elif np.allclose(current_qpos[3:6], actual_pos, atol=1e-3):
+                        print(f"🔍 [QPOS FORMAT DEBUG] ✅ Format is [rx, ry, rz, x, y, z]")
+                        pos_indices = [3, 4, 5]
+                    elif np.allclose([current_qpos[2], current_qpos[3], current_qpos[4]], actual_pos, atol=1e-3):
+                        print(f"🔍 [QPOS FORMAT DEBUG] ✅ Format is [?, ?, x, y, z, ?]")
+                        pos_indices = [2, 3, 4]
+                    else:
+                        print(f"🔍 [QPOS FORMAT DEBUG] ❌ Cannot determine qpos format!")
+                        print(f"🔍 [QPOS FORMAT DEBUG] Trying all combinations...")
+                        for i in range(4):  # Try different starting positions
+                            test_pos = current_qpos[i:i+3]
+                            if len(test_pos) == 3:
+                                dist = np.linalg.norm(test_pos - actual_pos)
+                                print(f"🔍 [QPOS FORMAT DEBUG] qpos[{i}:{i+3}] = {test_pos}, distance = {dist:.6f}")
+                        pos_indices = [0, 1, 2]  # Default fallback
+                    
+                    # Update position using the determined indices
+                    new_qpos = current_qpos.copy()
+                    new_qpos[pos_indices[0]] = new_pos[0]
+                    new_qpos[pos_indices[1]] = new_pos[1] 
+                    new_qpos[pos_indices[2]] = new_pos[2]
+                    print(f"🔍 [QPOS UPDATE] Using indices {pos_indices} for position")
+                    print(f"🔍 [QPOS UPDATE] New qpos: {new_qpos}")
+                    
+                    # Apply the update
+                    self.sim.data.qpos[cube_dofadr:cube_dofadr + cube_dofnum] = new_qpos
+                    print(f"🔍 [QPOS UPDATE] ✅ Updated sim.data.qpos[{cube_dofadr}:{cube_dofadr + cube_dofnum}] = {new_qpos}")
+                    
+                elif cube_dofnum == 7:  # 7-DOF free joint: [qw, qx, qy, qz, x, y, z]
+                    print(f"🔍 [QPOS UPDATE] 7-DOF free joint detected")
+                    print(f"🔍 [QPOS UPDATE] Current quaternion from qpos[0:4]: {current_qpos[0:4]}")
+                    print(f"🔍 [QPOS UPDATE] Current position from qpos[4:7]: {current_qpos[4:7]}")
+                    print(f"🔍 [QPOS UPDATE] Target position: {new_pos}")
+                    
+                    # Update position (keep existing quaternion)
+                    new_qpos = current_qpos.copy()
+                    new_qpos[4:7] = new_pos
+                    print(f"🔍 [QPOS UPDATE] New qpos: {new_qpos}")
+                    
+                    # Apply the update
+                    self.sim.data.qpos[cube_dofadr:cube_dofadr + cube_dofnum] = new_qpos
+                    print(f"🔍 [QPOS UPDATE] ✅ Updated sim.data.qpos[{cube_dofadr}:{cube_dofadr + cube_dofnum}] = {new_qpos}")
+                    
+                else:
+                    print(f"🔍 [QPOS UPDATE] ❌ Unexpected DOF count: {cube_dofnum}")
+                    
+            except Exception as e:
+                print(f"⚠️ [QPOS UPDATE] Error updating qpos: {e}")
+            
+            # LEGACY: Also update body_pos for comparison (should be overridden)
+            print(f"🔍 [QPOS UPDATE] Also updating body_pos (for comparison - should be overridden)")
+            try:
+                body_id = self.sim.model.body_name2id('extra_cube_main')
+                old_body_pos = self.sim.model.body_pos[body_id].copy()
                 self.sim.model.body_pos[body_id] = new_pos
-                print(f"🔍 [COORDINATE DEBUG] Updated sim.model.body_pos[{body_id}] = {new_pos}")
+                print(f"🔍 [QPOS UPDATE] Updated sim.model.body_pos[{body_id}]: {old_body_pos} -> {new_pos}")
             except Exception as e:
                 print(f"⚠️ Could not update cube body position: {e}")
             
+            # Update geom position as well
             try:
                 geom_id = self.sim.model.geom_name2id('extra_cube_g0')
                 original_geom_pos = self.sim.model.geom_pos[geom_id].copy()
                 self.sim.model.geom_pos[geom_id] = new_pos
-                print(f"🔍 [COORDINATE DEBUG] Updated sim.model.geom_pos[{geom_id}]: {original_geom_pos} -> {new_pos}")
+                print(f"🔍 [QPOS UPDATE] Updated sim.model.geom_pos[{geom_id}]: {original_geom_pos} -> {new_pos}")
             except Exception as e:
                 print(f"⚠️ Could not update cube geom position: {e}")
             
-            # Update simulation and see what happens
-            print(f"🔍 [COORDINATE DEBUG] Calling sim.forward()...")
-            self.sim.forward()
-            print(f"🔍 [COORDINATE DEBUG] sim.forward() COMPLETE")
+            print(f"🔍 [QPOS UPDATE] ==========================================")
             
-            # Check what happened after sim.forward()
+            # Update simulation and see what happens
+            print(f"🔍 [QPOS VERIFICATION] Calling sim.forward()...")
+            self.sim.forward()
+            print(f"🔍 [QPOS VERIFICATION] sim.forward() COMPLETE")
+            
+            # *** CRITICAL TEST: Check if qpos approach worked ***
+            print(f"🔍 [QPOS VERIFICATION] ==========================================")
+            print(f"🔍 [QPOS VERIFICATION] Testing if qpos approach WORKED...")
+            
             try:
                 cube_body_id = self.sim.model.body_name2id('extra_cube_main')
+                
+                # Check qpos after sim.forward()
+                cube_dofadr = self.sim.model.body_dofadr[cube_body_id]
+                cube_dofnum = self.sim.model.body_dofnum[cube_body_id]
+                qpos_after_forward = self.sim.data.qpos[cube_dofadr:cube_dofadr + cube_dofnum].copy()
+                print(f"🔍 [QPOS VERIFICATION] qpos after sim.forward(): {qpos_after_forward}")
+                
+                # Check body positions after sim.forward()
                 model_pos_after = self.sim.model.body_pos[cube_body_id].copy()
                 data_pos_after = self.sim.data.body_xpos[cube_body_id].copy()
-                print(f"🔍 [COORDINATE DEBUG] AFTER sim.forward():")
-                print(f"🔍 [COORDINATE DEBUG]   sim.model.body_pos[{cube_body_id}] = {model_pos_after}")
-                print(f"🔍 [COORDINATE DEBUG]   sim.data.body_xpos[{cube_body_id}] = {data_pos_after}")
+                print(f"🔍 [QPOS VERIFICATION] sim.model.body_pos after: {model_pos_after}")
+                print(f"🔍 [QPOS VERIFICATION] sim.data.body_xpos after: {data_pos_after}")
                 
-                # Check if model position changed
-                if np.allclose(model_pos_after, new_pos, atol=1e-6):
-                    print(f"🔍 [COORDINATE DEBUG] ✅ Model position unchanged by sim.forward()")
+                # *** KEY TEST: Does data position match our target? ***
+                if np.allclose(data_pos_after, new_pos, atol=1e-3):
+                    print(f"🔍 [QPOS VERIFICATION] ✅ SUCCESS! Data position matches target!")
+                    print(f"🔍 [QPOS VERIFICATION] ✅ qpos approach WORKED!")
+                    distance_from_target = np.linalg.norm(data_pos_after - new_pos)
+                    print(f"🔍 [QPOS VERIFICATION] ✅ Distance from target: {distance_from_target:.6f}m")
                 else:
-                    print(f"🔍 [COORDINATE DEBUG] ❌ Model position CHANGED by sim.forward()!")
-                    print(f"🔍 [COORDINATE DEBUG]     Expected: {new_pos}")
-                    print(f"🔍 [COORDINATE DEBUG]     Got:      {model_pos_after}")
+                    print(f"🔍 [QPOS VERIFICATION] ❌ FAILED! Data position does NOT match target!")
+                    print(f"🔍 [QPOS VERIFICATION] ❌ Expected: {new_pos}")
+                    print(f"🔍 [QPOS VERIFICATION] ❌ Got:      {data_pos_after}")
+                    distance_from_target = np.linalg.norm(data_pos_after - new_pos)
+                    print(f"🔍 [QPOS VERIFICATION] ❌ Distance from target: {distance_from_target:.6f}m")
                 
-                # Check if data position matches what we expect
-                if np.allclose(data_pos_after, new_pos, atol=1e-6):
-                    print(f"🔍 [COORDINATE DEBUG] ✅ Data position matches target")
+                # Check if qpos stayed consistent
+                if cube_dofnum == 6:
+                    qpos_position = qpos_after_forward[0:3]
+                elif cube_dofnum == 7:
+                    qpos_position = qpos_after_forward[4:7]
                 else:
-                    print(f"🔍 [COORDINATE DEBUG] ❌ Data position does NOT match target!")
-                    print(f"🔍 [COORDINATE DEBUG]     Expected: {new_pos}")
-                    print(f"🔍 [COORDINATE DEBUG]     Got:      {data_pos_after}")
-                    
-                    # If there's a parent, check if it's a relative coordinate issue
-                    parent_id = self.sim.model.body_parentid[cube_body_id]
-                    if parent_id != 0:
-                        parent_pos = self.sim.data.body_xpos[parent_id].copy()
-                        computed_absolute = parent_pos + model_pos_after
-                        print(f"🔍 [COORDINATE DEBUG] Parent position: {parent_pos}")
-                        print(f"🔍 [COORDINATE DEBUG] Computed absolute (parent + relative): {computed_absolute}")
-                        if np.allclose(computed_absolute, data_pos_after, atol=1e-6):
-                            print(f"🔍 [COORDINATE DEBUG] ✅ CONFIRMED: Using relative coordinates!")
-                            print(f"🔍 [COORDINATE DEBUG]     data_pos = parent_pos + model_pos")
-                        else:
-                            print(f"🔍 [COORDINATE DEBUG] ❌ NOT a simple relative coordinate issue")
+                    qpos_position = None
+                
+                if qpos_position is not None:
+                    if np.allclose(qpos_position, new_pos, atol=1e-6):
+                        print(f"🔍 [QPOS VERIFICATION] ✅ qpos position stayed consistent: {qpos_position}")
+                    else:
+                        print(f"🔍 [QPOS VERIFICATION] ❌ qpos position changed!")
+                        print(f"🔍 [QPOS VERIFICATION] ❌ Expected: {new_pos}")
+                        print(f"🔍 [QPOS VERIFICATION] ❌ qpos shows: {qpos_position}")
+                
+                # Check if data position matches qpos position
+                if qpos_position is not None and np.allclose(data_pos_after, qpos_position, atol=1e-6):
+                    print(f"🔍 [QPOS VERIFICATION] ✅ data_pos matches qpos_pos - system is consistent!")
+                else:
+                    print(f"🔍 [QPOS VERIFICATION] ❌ data_pos does NOT match qpos_pos - system inconsistent!")
                 
             except Exception as e:
-                print(f"🔍 [COORDINATE DEBUG] Error checking after forward: {e}")
+                print(f"🔍 [QPOS VERIFICATION] Error during verification: {e}")
+            
+            print(f"🔍 [QPOS VERIFICATION] ==========================================")
             
             # Force update data directly and see if it sticks
             try:
