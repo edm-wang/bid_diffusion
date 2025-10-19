@@ -114,8 +114,42 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         
         print(f"🔄 Stored initial gripper position: {self.initial_gripper_pos}")
         
-        # Update debug info
-        self._update_debug_info()
+        # Check INITIAL cube position right after reset (only when nut is positioned)
+        try:
+            sim = self.env.env.env.env.env.sim
+            obj_body_id = self.env.env.env.env.env.obj_body_id
+            
+            nut_pos = sim.data.body_xpos[obj_body_id['SquareNut']]
+            
+            # Only check if nut is properly positioned (not at origin)
+            if not np.allclose(nut_pos, [0, 0, 0], atol=1e-6):
+                cube_body_id = sim.model.body_name2id('extra_cube_main')
+                cube_pos = sim.data.body_xpos[cube_body_id]
+                
+                distance = np.linalg.norm(nut_pos - cube_pos)
+                print(f"🔍 INITIAL CUBE POSITION: Nut={nut_pos}, Cube={cube_pos}")
+                print(f"🔍 INITIAL DISTANCE: {distance:.4f}m")
+                
+                if distance < 0.02:
+                    print(f"❌ PROBLEM: Cube is overlapping with nut at initialization!")
+                elif distance > 0.15:
+                    print(f"❌ PROBLEM: Cube is too far from nut at initialization!")
+                else:
+                    print(f"✅ INITIAL: Cube is properly positioned beside nut")
+            else:
+                print(f"🔍 INITIAL: Nut not positioned yet, skipping cube check")
+                
+        except Exception as e:
+            print(f"🔍 INITIAL CUBE CHECK ERROR: {e}")
+        
+        # Update debug info only if simulation is ready
+        # Temporarily disabled to debug segfault
+        # try:
+        #     # Quick check if simulation is accessible
+        #     _ = self.env.env.env.env.env.sim
+        #     self._update_debug_info()
+        # except:
+        #     print("🔍 DEBUG: Simulation not ready, skipping debug info update")
 
     def soft_restart_from_here(self, *, warmup_steps: int = 20, next_strategy: str = None):
         """
@@ -206,8 +240,14 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         
         print(f"🔍 DEBUG: Soft restart complete - trajectory length: {len(self.trajectory)}, first waypoint: {self.trajectory[0]['action'][:3]}")
         
-        # Update debug info
-        self._update_debug_info()
+        # Update debug info only if simulation is ready
+        # Temporarily disabled to debug segfault
+        # try:
+        #     # Quick check if simulation is accessible
+        #     _ = self.env.env.env.env.env.sim
+        #     self._update_debug_info()
+        # except:
+        #     print("🔍 DEBUG: Simulation not ready, skipping debug info update")
         return True
 
     def try_new_strategy(self):
@@ -301,7 +341,8 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         above_peg_pos[2] += .25
         
         offset1 = 0.032
-        offset2 = 0.07
+        offset2 = 0.08
+        
         
         if grasp_location == 'handle':
             above_peg_pos[1] += offset2
@@ -604,6 +645,29 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         return np.zeros((1, 7))
     
     
+    def _check_cube_position(self, stage_name):
+        """Check and print cube position at different stages."""
+        try:
+            sim = self.env.env.env.env.env.sim
+            obj_body_id = self.env.env.env.env.env.obj_body_id
+            
+            nut_pos = sim.data.body_xpos[obj_body_id['SquareNut']]
+            cube_body_id = sim.model.body_name2id('extra_cube_main')
+            cube_pos = sim.data.body_xpos[cube_body_id]
+            
+            distance = np.linalg.norm(nut_pos - cube_pos)
+            print(f"🔍 CUBE CHECK [{stage_name}]: Nut={nut_pos}, Cube={cube_pos}, Distance={distance:.4f}m")
+            
+            if distance < 0.02:
+                print(f"⚠️  [{stage_name}] WARNING: Cube overlapping with nut!")
+            elif distance > 0.15:
+                print(f"⚠️  [{stage_name}] WARNING: Cube too far from nut!")
+            else:
+                print(f"✅ [{stage_name}] Cube position is good")
+                
+        except Exception as e:
+            print(f"🔍 CUBE CHECK [{stage_name}] ERROR: {e}")
+
     def _update_debug_info(self):
         """Update debug information in the environment wrapper."""
         if hasattr(self.env, 'set_debug_info'):
@@ -614,6 +678,66 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
             # Get current segment using the parent's method
             current_segment = self.get_current_segment()
             
+            # Get nut, cube, and grasp positions for debug overlay
+            nut_pos = np.array([0,0,0])
+            cube_pos = np.array([0,0,0])
+            grasp_target_xyz = np.array([0,0,0])
+            
+            try:
+                # Get grasp target from trajectory
+                if hasattr(self, 'trajectory') and self.trajectory and len(self.trajectory) > 0:
+                    grasp_target_xyz = self.trajectory[0]['action'][:3]
+                
+                # Access simulation safely - use the same path as in generate_trajectory_from_scratch
+                try:
+                    # Try the path that works in generate_trajectory_from_scratch
+                    sim = self.env.env.env.env.env.sim
+                    obj_body_id = self.env.env.env.env.env.obj_body_id
+                    
+                    if sim is not None and obj_body_id is not None and 'SquareNut' in obj_body_id:
+                        nut_pos = sim.data.body_xpos[obj_body_id['SquareNut']]
+                    
+                    # Try to get cube position
+                    try:
+                        cube_body_id = sim.model.body_name2id('extra_cube_main')
+                        cube_pos = sim.data.body_xpos[cube_body_id]
+                    except:
+                        pass
+                        
+                except Exception as e:
+                    # If the 5-level path fails, try alternative paths
+                    try:
+                        sim = self.env.env.env.sim
+                        obj_body_id = self.env.env.env.obj_body_id
+                        
+                        if sim is not None and obj_body_id is not None and 'SquareNut' in obj_body_id:
+                            nut_pos = sim.data.body_xpos[obj_body_id['SquareNut']]
+                        
+                        # Try to get cube position
+                        try:
+                            cube_body_id = sim.model.body_name2id('extra_cube_main')
+                            cube_pos = sim.data.body_xpos[cube_body_id]
+                        except:
+                            pass
+                    except:
+                        pass
+                
+                print(f"🔍 DEBUG OVERLAY: nut={nut_pos}, cube={cube_pos}, grasp={grasp_target_xyz}")
+                
+                # Additional debug: Check if cube is still beside the nut
+                if not np.allclose(nut_pos, [0,0,0]) and not np.allclose(cube_pos, [0,0,0]):
+                    distance = np.linalg.norm(nut_pos - cube_pos)
+                    print(f"🔍 CUBE POSITION CHECK: Distance between nut and cube: {distance:.4f}m")
+                    if distance < 0.02:  # Less than 2cm apart
+                        print(f"⚠️  WARNING: Cube is too close to nut! They might be overlapping!")
+                    elif distance > 0.15:  # More than 15cm apart
+                        print(f"⚠️  WARNING: Cube is too far from nut! Distance: {distance:.4f}m")
+                    else:
+                        print(f"✅ Cube position looks good - proper separation from nut")
+            except Exception as e:
+                print(f"🔍 DEBUG ERROR: {e}")
+                # Keep default values
+            
             # Console debug printout to verify what's being displayed
             print(f"📺 VIDEO OVERLAY: Mode={mode}, Grasp={grasp_position}, Segment={current_segment}, Attempt={attempt}")
             
@@ -621,7 +745,10 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
                 mode=mode,
                 grasp_position=grasp_position,
                 segment=current_segment,
-                attempt=attempt
+                attempt=attempt,
+                nut_position=nut_pos,
+                cube_position=cube_pos,
+                grasp_position_xyz=grasp_target_xyz
             )
 
 @click.command()
@@ -712,14 +839,24 @@ def main(output_dir, device, num_episodes, num_side, seed):
             max_steps = 500  # Same as expert_demo.py to allow for full trajectory
             
             for step in range(max_steps):
-                # Update debug info before each step
+                # Update debug info before each step (safely)
                 if step % 10 == 0:  # Print every 10 steps to reduce console clutter
-                    policy._update_debug_info()
+                    try:
+                        # Quick check if simulation is accessible
+                        _ = policy.env.env.env.env.env.sim
+                        policy._update_debug_info()
+                    except:
+                        pass  # Skip debug update if simulation not ready
                 elif not hasattr(policy.env, 'set_debug_info'):
                     # If no video recording, update every step for debug
-                    policy._update_debug_info()
-                else:
-                    # Still update video overlay every frame, just don't print to console
+                    try:
+                        _ = policy.env.env.env.env.env.sim
+                        policy._update_debug_info()
+                    except:
+                        pass
+                
+                # Still update video overlay every frame, just don't print to console
+                if hasattr(policy.env, 'set_debug_info'):
                     mode = "Recovery" if policy._in_recovery else "Grasping"
                     grasp_position = getattr(policy, '_current_strategy', getattr(policy, 'grasp_location', 'Unknown'))
                     attempt_str = f"{policy._attempt_count + 1}/5"

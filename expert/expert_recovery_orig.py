@@ -114,14 +114,8 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         
         print(f"🔄 Stored initial gripper position: {self.initial_gripper_pos}")
         
-        # Update debug info only if simulation is ready
-        # Temporarily disabled to debug segfault
-        # try:
-        #     # Quick check if simulation is accessible
-        #     _ = self.env.env.env.env.env.sim
-        #     self._update_debug_info()
-        # except:
-        #     print("🔍 DEBUG: Simulation not ready, skipping debug info update")
+        # Update debug info
+        self._update_debug_info()
 
     def soft_restart_from_here(self, *, warmup_steps: int = 20, next_strategy: str = None):
         """
@@ -212,14 +206,8 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         
         print(f"🔍 DEBUG: Soft restart complete - trajectory length: {len(self.trajectory)}, first waypoint: {self.trajectory[0]['action'][:3]}")
         
-        # Update debug info only if simulation is ready
-        # Temporarily disabled to debug segfault
-        # try:
-        #     # Quick check if simulation is accessible
-        #     _ = self.env.env.env.env.env.sim
-        #     self._update_debug_info()
-        # except:
-        #     print("🔍 DEBUG: Simulation not ready, skipping debug info update")
+        # Update debug info
+        self._update_debug_info()
         return True
 
     def try_new_strategy(self):
@@ -313,8 +301,7 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         above_peg_pos[2] += .25
         
         offset1 = 0.032
-        offset2 = 0.08
-        
+        offset2 = 0.07
         
         if grasp_location == 'handle':
             above_peg_pos[1] += offset2
@@ -478,7 +465,7 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         # Use the EXACT same logic as expert_demo.py
         if self.step_num == self.trajectory[0]["t"]:
             current_segment = self.trajectory_segments[0] if self.trajectory_segments else "unknown"
-            print(f"🔍 DEBUG: Reached waypoint at step {self.step_num}, segment: {current_segment}")
+            # print(f"🔍 DEBUG: Reached waypoint at step {self.step_num}, segment: {current_segment}")
             self.last_action = self.trajectory[0]['action']
             self.last_t = self.trajectory[0]['t']
             self.trajectory.pop(0)
@@ -627,55 +614,6 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
             # Get current segment using the parent's method
             current_segment = self.get_current_segment()
             
-            # Get nut, cube, and grasp positions for debug overlay
-            nut_pos = np.array([0,0,0])
-            cube_pos = np.array([0,0,0])
-            grasp_target_xyz = np.array([0,0,0])
-            
-            try:
-                # Get grasp target from trajectory
-                if hasattr(self, 'trajectory') and self.trajectory and len(self.trajectory) > 0:
-                    grasp_target_xyz = self.trajectory[0]['action'][:3]
-                
-                # Access simulation safely - use the same path as in generate_trajectory_from_scratch
-                try:
-                    # Try the path that works in generate_trajectory_from_scratch
-                    sim = self.env.env.env.env.env.sim
-                    obj_body_id = self.env.env.env.env.env.obj_body_id
-                    
-                    if sim is not None and obj_body_id is not None and 'SquareNut' in obj_body_id:
-                        nut_pos = sim.data.body_xpos[obj_body_id['SquareNut']]
-                    
-                    # Try to get cube position
-                    try:
-                        cube_body_id = sim.model.body_name2id('extra_cube_main')
-                        cube_pos = sim.data.body_xpos[cube_body_id]
-                    except:
-                        pass
-                        
-                except Exception as e:
-                    # If the 5-level path fails, try alternative paths
-                    try:
-                        sim = self.env.env.env.sim
-                        obj_body_id = self.env.env.env.obj_body_id
-                        
-                        if sim is not None and obj_body_id is not None and 'SquareNut' in obj_body_id:
-                            nut_pos = sim.data.body_xpos[obj_body_id['SquareNut']]
-                        
-                        # Try to get cube position
-                        try:
-                            cube_body_id = sim.model.body_name2id('extra_cube_main')
-                            cube_pos = sim.data.body_xpos[cube_body_id]
-                        except:
-                            pass
-                    except:
-                        pass
-                
-                print(f"🔍 DEBUG OVERLAY: nut={nut_pos}, cube={cube_pos}, grasp={grasp_target_xyz}")
-            except Exception as e:
-                print(f"🔍 DEBUG ERROR: {e}")
-                # Keep default values
-            
             # Console debug printout to verify what's being displayed
             print(f"📺 VIDEO OVERLAY: Mode={mode}, Grasp={grasp_position}, Segment={current_segment}, Attempt={attempt}")
             
@@ -683,10 +621,7 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
                 mode=mode,
                 grasp_position=grasp_position,
                 segment=current_segment,
-                attempt=attempt,
-                nut_position=nut_pos,
-                cube_position=cube_pos,
-                grasp_position_xyz=grasp_target_xyz
+                attempt=attempt
             )
 
 @click.command()
@@ -777,24 +712,14 @@ def main(output_dir, device, num_episodes, num_side, seed):
             max_steps = 500  # Same as expert_demo.py to allow for full trajectory
             
             for step in range(max_steps):
-                # Update debug info before each step (safely)
+                # Update debug info before each step
                 if step % 10 == 0:  # Print every 10 steps to reduce console clutter
-                    try:
-                        # Quick check if simulation is accessible
-                        _ = policy.env.env.env.env.env.sim
-                        policy._update_debug_info()
-                    except:
-                        pass  # Skip debug update if simulation not ready
+                    policy._update_debug_info()
                 elif not hasattr(policy.env, 'set_debug_info'):
                     # If no video recording, update every step for debug
-                    try:
-                        _ = policy.env.env.env.env.env.sim
-                        policy._update_debug_info()
-                    except:
-                        pass
-                
-                # Still update video overlay every frame, just don't print to console
-                if hasattr(policy.env, 'set_debug_info'):
+                    policy._update_debug_info()
+                else:
+                    # Still update video overlay every frame, just don't print to console
                     mode = "Recovery" if policy._in_recovery else "Grasping"
                     grasp_position = getattr(policy, '_current_strategy', getattr(policy, 'grasp_location', 'Unknown'))
                     attempt_str = f"{policy._attempt_count + 1}/5"
