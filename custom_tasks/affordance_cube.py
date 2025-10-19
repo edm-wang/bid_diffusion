@@ -110,13 +110,44 @@ class AffordanceCube(NutAssemblySquare):
     
     def reset(self):
         """Reset the environment and position the cube beside the square nut."""
+        print(f"🎲 [AffordanceCube] reset() START")
+        
+        # Check cube position BEFORE parent reset
+        try:
+            cube_body_id = self.sim.model.body_name2id('extra_cube_main')
+            cube_pos_before = self.sim.data.body_xpos[cube_body_id].copy()
+            print(f"🎲 [AffordanceCube] BEFORE super().reset() - Cube: {cube_pos_before}")
+        except Exception as e:
+            print(f"🎲 [AffordanceCube] Could not get cube position before reset: {e}")
+        
         # Call parent reset
+        print(f"🎲 [AffordanceCube] Calling super().reset()")
         obs = super().reset()
+        print(f"🎲 [AffordanceCube] super().reset() COMPLETE")
+        
+        # Check cube position AFTER parent reset
+        try:
+            cube_body_id = self.sim.model.body_name2id('extra_cube_main')
+            cube_pos_after = self.sim.data.body_xpos[cube_body_id].copy()
+            print(f"🎲 [AffordanceCube] AFTER super().reset() - Cube: {cube_pos_after}")
+        except Exception as e:
+            print(f"🎲 [AffordanceCube] Could not get cube position after reset: {e}")
         
         # Place the cube beside the nut
         if self._add_cube_flag:
+            print(f"🎲 [AffordanceCube] Calling _place_cube_beside_nut()")
             self._place_cube_beside_nut()
+            print(f"🎲 [AffordanceCube] _place_cube_beside_nut() COMPLETE")
         
+        # Check final cube position
+        try:
+            cube_body_id = self.sim.model.body_name2id('extra_cube_main')
+            cube_pos_final = self.sim.data.body_xpos[cube_body_id].copy()
+            print(f"🎲 [AffordanceCube] FINAL position - Cube: {cube_pos_final}")
+        except Exception as e:
+            print(f"🎲 [AffordanceCube] Could not get final cube position: {e}")
+        
+        print(f"🎲 [AffordanceCube] reset() END")
         return obs
     
     # -------- CUBE PLACEMENT LOGIC --------
@@ -160,18 +191,24 @@ class AffordanceCube(NutAssemblySquare):
     
     def _place_cube_beside_nut(self):
         """Place the cube beside the nut at the configured offset."""
+        print(f"🎲 [AffordanceCube] _place_cube_beside_nut() START")
         try:
             # Get nut position and orientation
             nut_pose = self.sim.data.body_xpos[self.obj_body_id['SquareNut']].copy()
             nut_mat = self.sim.data.body_xmat[self.obj_body_id['SquareNut']].copy()
             nut_yaw = R.from_matrix(nut_mat.reshape(3, 3)).as_euler('xyz')[2]
             
+            print(f"🎲 [AffordanceCube] Nut position: {nut_pose}")
+            print(f"🎲 [AffordanceCube] Nut yaw: {nut_yaw}")
+            
             # Choose which side to place cube on
             side = self._choose_side()
+            print(f"🎲 [AffordanceCube] Placing cube on side: {side}")
             
             # Calculate target position in world XY
             nut_xy = nut_pose[:2]
             target_xy = self._target_xy_for_side(nut_xy, nut_yaw, side)
+            print(f"🎲 [AffordanceCube] Target XY: {target_xy} (offset from nut: {target_xy - nut_xy})")
             
             # Add jitter if configured
             if self._cube_xy_jitter > 0.0:
@@ -191,32 +228,195 @@ class AffordanceCube(NutAssemblySquare):
             
             # Final 3D position: match nut height
             new_pos = np.array([target_xy[0], target_xy[1], nut_pose[2]])
+            print(f"🎲 [AffordanceCube] Final cube position: {new_pos}")
+            
+            # Check current cube position before update
+            try:
+                cube_body_id = self.sim.model.body_name2id('extra_cube_main')
+                current_pos = self.sim.data.body_xpos[cube_body_id].copy()
+                print(f"🎲 [AffordanceCube] Current cube position before update: {current_pos}")
+            except Exception as e:
+                print(f"🎲 [AffordanceCube] Could not get current cube position: {e}")
+            
+            # DETAILED COORDINATE DEBUGGING
+            print(f"🔍 [COORDINATE DEBUG] ==========================================")
+            print(f"🔍 [COORDINATE DEBUG] About to apply position: {new_pos}")
+            
+            # Check what's in the model before we change it
+            try:
+                body_id = self.sim.model.body_name2id('extra_cube_main')
+                original_model_pos = self.sim.model.body_pos[body_id].copy()
+                original_data_pos = self.sim.data.body_xpos[body_id].copy()
+                print(f"🔍 [COORDINATE DEBUG] BEFORE update:")
+                print(f"🔍 [COORDINATE DEBUG]   sim.model.body_pos[{body_id}] = {original_model_pos}")
+                print(f"🔍 [COORDINATE DEBUG]   sim.data.body_xpos[{body_id}] = {original_data_pos}")
+                
+                # Check if cube has a parent body
+                parent_id = self.sim.model.body_parentid[body_id]
+                if parent_id != 0:  # 0 is world body
+                    parent_name = self.sim.model.body_id2name(parent_id)
+                    parent_pos = self.sim.data.body_xpos[parent_id].copy()
+                    print(f"🔍 [COORDINATE DEBUG] Cube has parent body {parent_id} ({parent_name}) at: {parent_pos}")
+                    
+                    # Calculate what the relative position should be
+                    relative_pos = new_pos - parent_pos
+                    print(f"🔍 [COORDINATE DEBUG] Relative position should be: {relative_pos}")
+                    print(f"🔍 [COORDINATE DEBUG] (target_pos - parent_pos = {new_pos} - {parent_pos})")
+                else:
+                    print(f"🔍 [COORDINATE DEBUG] Cube has no parent (parent_id=0), should use absolute coordinates")
+                
+                # Check for joints affecting this body
+                print(f"🔍 [COORDINATE DEBUG] Checking for joints affecting cube body {body_id}...")
+                for jnt_id in range(self.sim.model.njnt):
+                    jnt_bodyid = self.sim.model.jnt_bodyid[jnt_id]
+                    if jnt_bodyid == body_id:
+                        jnt_name = self.sim.model.joint_id2name(jnt_id)
+                        jnt_type = self.sim.model.jnt_type[jnt_id]
+                        jnt_pos = self.sim.data.qpos[self.sim.model.jnt_qposadr[jnt_id]:self.sim.model.jnt_qposadr[jnt_id] + self.sim.model.jnt_dofadr[jnt_id]]
+                        print(f"🔍 [COORDINATE DEBUG] Found joint {jnt_id} ({jnt_name}) type={jnt_type} affecting cube, qpos={jnt_pos}")
+                
+                # COMPARE WITH SQUARE NUT: Check how the square nut is configured
+                print(f"🔍 [COORDINATE DEBUG] ========== COMPARING WITH SQUARE NUT ==========")
+                try:
+                    nut_body_id = self.obj_body_id['SquareNut']
+                    print(f"🔍 [COORDINATE DEBUG] Square nut body ID: {nut_body_id}")
+                    
+                    # Check nut's parent
+                    nut_parent_id = self.sim.model.body_parentid[nut_body_id]
+                    print(f"🔍 [COORDINATE DEBUG] Square nut parent ID: {nut_parent_id}")
+                    
+                    # Check nut's DOFs
+                    nut_dofadr = self.sim.model.body_dofadr[nut_body_id]
+                    nut_dofnum = self.sim.model.body_dofnum[nut_body_id]
+                    print(f"🔍 [COORDINATE DEBUG] Square nut dofadr={nut_dofadr}, dofnum={nut_dofnum}")
+                    
+                    if nut_dofnum > 0:
+                        nut_qpos = self.sim.data.qpos[nut_dofadr:nut_dofadr + nut_dofnum]
+                        print(f"🔍 [COORDINATE DEBUG] Square nut qpos: {nut_qpos}")
+                        print(f"🔍 [COORDINATE DEBUG] Square nut has {nut_dofnum} DOFs - SAME AS CUBE!")
+                    else:
+                        print(f"🔍 [COORDINATE DEBUG] Square nut has NO DOFs - DIFFERENT FROM CUBE!")
+                    
+                    # Check nut's joints
+                    print(f"🔍 [COORDINATE DEBUG] Checking joints affecting square nut...")
+                    for jnt_id in range(self.sim.model.njnt):
+                        jnt_bodyid = self.sim.model.jnt_bodyid[jnt_id]
+                        if jnt_bodyid == nut_body_id:
+                            jnt_name = self.sim.model.joint_id2name(jnt_id)
+                            jnt_type = self.sim.model.jnt_type[jnt_id]
+                            print(f"🔍 [COORDINATE DEBUG] Square nut joint: {jnt_id} ({jnt_name}) type={jnt_type}")
+                            
+                except Exception as e:
+                    print(f"🔍 [COORDINATE DEBUG] Error checking square nut: {e}")
+                print(f"🔍 [COORDINATE DEBUG] ==================================================")
+                
+                # Check if cube body is free (has free joint)
+                cube_dofadr = self.sim.model.body_dofadr[body_id]
+                cube_dofnum = self.sim.model.body_dofnum[body_id]
+                print(f"🔍 [COORDINATE DEBUG] Cube body dofadr={cube_dofadr}, dofnum={cube_dofnum}")
+                if cube_dofnum > 0:
+                    print(f"🔍 [COORDINATE DEBUG] Cube has {cube_dofnum} DOFs starting at {cube_dofadr}")
+                    cube_qpos = self.sim.data.qpos[cube_dofadr:cube_dofadr + cube_dofnum]
+                    print(f"🔍 [COORDINATE DEBUG] Current cube qpos: {cube_qpos}")
+                    
+                    if cube_dofnum == 7:  # Free joint: [qw, qx, qy, qz, x, y, z]
+                        print(f"🔍 [COORDINATE DEBUG] FREE JOINT detected!")
+                        print(f"🔍 [COORDINATE DEBUG] Current position from qpos: [{cube_qpos[4]}, {cube_qpos[5]}, {cube_qpos[6]}]")
+                        print(f"🔍 [COORDINATE DEBUG] Target position: {new_pos}")
+                        print(f"🔍 [COORDINATE DEBUG] *** SOLUTION: Need to update qpos[4:7], not body_pos! ***")
+                    elif cube_dofnum == 6:  # Free joint without quaternion: [x, y, z, rx, ry, rz]
+                        print(f"🔍 [COORDINATE DEBUG] 6-DOF FREE JOINT detected!")
+                        print(f"🔍 [COORDINATE DEBUG] Current position from qpos: [{cube_qpos[0]}, {cube_qpos[1]}, {cube_qpos[2]}]")
+                        print(f"🔍 [COORDINATE DEBUG] Target position: {new_pos}")
+                        print(f"🔍 [COORDINATE DEBUG] *** SOLUTION: Need to update qpos[0:3], not body_pos! ***")
+                else:
+                    print(f"🔍 [COORDINATE DEBUG] Cube has no DOFs (fixed body)")
+                
+            except Exception as e:
+                print(f"🔍 [COORDINATE DEBUG] Error checking parent: {e}")
             
             # Apply position to cube body and geom
             try:
                 body_id = self.sim.model.body_name2id('extra_cube_main')
                 self.sim.model.body_pos[body_id] = new_pos
+                print(f"🔍 [COORDINATE DEBUG] Updated sim.model.body_pos[{body_id}] = {new_pos}")
             except Exception as e:
                 print(f"⚠️ Could not update cube body position: {e}")
             
             try:
                 geom_id = self.sim.model.geom_name2id('extra_cube_g0')
+                original_geom_pos = self.sim.model.geom_pos[geom_id].copy()
                 self.sim.model.geom_pos[geom_id] = new_pos
+                print(f"🔍 [COORDINATE DEBUG] Updated sim.model.geom_pos[{geom_id}]: {original_geom_pos} -> {new_pos}")
             except Exception as e:
                 print(f"⚠️ Could not update cube geom position: {e}")
             
-            # Update simulation
+            # Update simulation and see what happens
+            print(f"🔍 [COORDINATE DEBUG] Calling sim.forward()...")
             self.sim.forward()
+            print(f"🔍 [COORDINATE DEBUG] sim.forward() COMPLETE")
             
-            # Also update data directly to ensure it takes effect immediately
+            # Check what happened after sim.forward()
             try:
                 cube_body_id = self.sim.model.body_name2id('extra_cube_main')
+                model_pos_after = self.sim.model.body_pos[cube_body_id].copy()
+                data_pos_after = self.sim.data.body_xpos[cube_body_id].copy()
+                print(f"🔍 [COORDINATE DEBUG] AFTER sim.forward():")
+                print(f"🔍 [COORDINATE DEBUG]   sim.model.body_pos[{cube_body_id}] = {model_pos_after}")
+                print(f"🔍 [COORDINATE DEBUG]   sim.data.body_xpos[{cube_body_id}] = {data_pos_after}")
+                
+                # Check if model position changed
+                if np.allclose(model_pos_after, new_pos, atol=1e-6):
+                    print(f"🔍 [COORDINATE DEBUG] ✅ Model position unchanged by sim.forward()")
+                else:
+                    print(f"🔍 [COORDINATE DEBUG] ❌ Model position CHANGED by sim.forward()!")
+                    print(f"🔍 [COORDINATE DEBUG]     Expected: {new_pos}")
+                    print(f"🔍 [COORDINATE DEBUG]     Got:      {model_pos_after}")
+                
+                # Check if data position matches what we expect
+                if np.allclose(data_pos_after, new_pos, atol=1e-6):
+                    print(f"🔍 [COORDINATE DEBUG] ✅ Data position matches target")
+                else:
+                    print(f"🔍 [COORDINATE DEBUG] ❌ Data position does NOT match target!")
+                    print(f"🔍 [COORDINATE DEBUG]     Expected: {new_pos}")
+                    print(f"🔍 [COORDINATE DEBUG]     Got:      {data_pos_after}")
+                    
+                    # If there's a parent, check if it's a relative coordinate issue
+                    parent_id = self.sim.model.body_parentid[cube_body_id]
+                    if parent_id != 0:
+                        parent_pos = self.sim.data.body_xpos[parent_id].copy()
+                        computed_absolute = parent_pos + model_pos_after
+                        print(f"🔍 [COORDINATE DEBUG] Parent position: {parent_pos}")
+                        print(f"🔍 [COORDINATE DEBUG] Computed absolute (parent + relative): {computed_absolute}")
+                        if np.allclose(computed_absolute, data_pos_after, atol=1e-6):
+                            print(f"🔍 [COORDINATE DEBUG] ✅ CONFIRMED: Using relative coordinates!")
+                            print(f"🔍 [COORDINATE DEBUG]     data_pos = parent_pos + model_pos")
+                        else:
+                            print(f"🔍 [COORDINATE DEBUG] ❌ NOT a simple relative coordinate issue")
+                
+            except Exception as e:
+                print(f"🔍 [COORDINATE DEBUG] Error checking after forward: {e}")
+            
+            # Force update data directly and see if it sticks
+            try:
+                cube_body_id = self.sim.model.body_name2id('extra_cube_main')
+                print(f"🔍 [COORDINATE DEBUG] Force updating sim.data.body_xpos[{cube_body_id}] = {new_pos}")
                 self.sim.data.body_xpos[cube_body_id] = new_pos
+                
+                # Final verification
+                actual_pos = self.sim.data.body_xpos[cube_body_id].copy()
+                distance = np.linalg.norm(nut_pose - actual_pos)
+                print(f"🔍 [COORDINATE DEBUG] FINAL VERIFICATION:")
+                print(f"🔍 [COORDINATE DEBUG]   Actual cube pos: {actual_pos}")
+                print(f"🔍 [COORDINATE DEBUG]   Distance from nut: {distance:.4f}m")
+                print(f"🔍 [COORDINATE DEBUG] ==========================================")
             except Exception as e:
                 print(f"⚠️ Could not update cube data position: {e}")
                 
         except Exception as e:
             print(f"⚠️ Error placing cube beside nut: {e}")
+        
+        print(f"🎲 [AffordanceCube] _place_cube_beside_nut() END")
     
     # -------- UTILITY METHODS --------
     

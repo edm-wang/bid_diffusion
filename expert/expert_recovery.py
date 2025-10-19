@@ -33,6 +33,9 @@ from datetime import datetime
 
 import ipdb
 
+# Fix imports by adding root directory to sys.path
+sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
 from diffusion_policy.gym_util.async_vector_env import AsyncVectorEnv
 from diffusion_policy.gym_util.sync_vector_env import SyncVectorEnv
 from diffusion_policy.gym_util.multistep_wrapper import MultiStepWrapper
@@ -54,7 +57,7 @@ from scipy.spatial.transform import Rotation as R
 from diffusion_policy.env_runner.robomimic_lowdim_runner import create_env as robomimic_lowdim_create_env
 
 # Import exact classes from expert_demo.py
-from expert_demo import NoiseInjector, SquareSideScriptedPolicy
+from expert.expert_demo import NoiseInjector, SquareSideScriptedPolicy
 
 from custom_tasks.patch_square_environment import *  # noqa: F401,F403
 
@@ -94,9 +97,32 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
 
     def reset(self):
         """Reset for new episode - use original reset logic."""
+        print(f"🔄 [LIFECYCLE] RecoveryPolicy.reset() START")
         self._attempt_count = 0
         # Call parent reset to get original trajectory generation
+        print(f"🔄 [LIFECYCLE] RecoveryPolicy.reset() calling super().reset()")
+        
+        # Check cube position BEFORE super().reset()
+        try:
+            sim = self.env.env.env.env.env.sim
+            cube_body_id = sim.model.body_name2id('extra_cube_main')
+            cube_pos_before_super = sim.data.body_xpos[cube_body_id].copy()
+            print(f"🔍 [POLICY] BEFORE super().reset() - Cube: {cube_pos_before_super}")
+        except Exception as e:
+            print(f"🔍 [POLICY] Could not check cube position before super().reset(): {e}")
+        
         super().reset()
+        
+        # Check cube position AFTER super().reset()
+        try:
+            sim = self.env.env.env.env.env.sim
+            cube_body_id = sim.model.body_name2id('extra_cube_main')
+            cube_pos_after_super = sim.data.body_xpos[cube_body_id].copy()
+            print(f"🔍 [POLICY] AFTER super().reset() - Cube: {cube_pos_after_super}")
+        except Exception as e:
+            print(f"🔍 [POLICY] Could not check cube position after super().reset(): {e}")
+        
+        print(f"🔄 [LIFECYCLE] RecoveryPolicy.reset() super().reset() COMPLETE")
         
         # Store the current strategy from the parent's trajectory generation
         if hasattr(self, '_current_grasp_location'):
@@ -106,6 +132,17 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         
         print(f"🔄 Initial strategy set to: {self._current_strategy}")
         
+        print(f"🔄 [LIFECYCLE] RecoveryPolicy.reset() - checking cube position BEFORE get_observation()")
+        # Check cube position BEFORE get_observation
+        try:
+            sim = self.env.env.env.env.env.sim
+            cube_body_id = sim.model.body_name2id('extra_cube_main')
+            cube_pos_before = sim.data.body_xpos[cube_body_id].copy()
+            print(f"🔍 CUBE POSITION BEFORE get_observation(): {cube_pos_before}")
+        except Exception as e:
+            print(f"🔍 Could not check cube position before get_observation(): {e}")
+        
+        print(f"🔄 [LIFECYCLE] RecoveryPolicy.reset() - calling get_observation()")
         # Store the initial gripper position for recovery
         initial_obs = self.env.env.env.env.get_observation()
         self.initial_gripper_pos = initial_obs['robot0_eef_pos'].copy()
@@ -114,6 +151,18 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         
         print(f"🔄 Stored initial gripper position: {self.initial_gripper_pos}")
         
+        # Check cube position AFTER get_observation
+        print(f"🔄 [LIFECYCLE] RecoveryPolicy.reset() - checking cube position AFTER get_observation()")
+        try:
+            sim = self.env.env.env.env.env.sim
+            cube_body_id = sim.model.body_name2id('extra_cube_main')
+            cube_pos_after = sim.data.body_xpos[cube_body_id].copy()
+            print(f"🔍 CUBE POSITION AFTER get_observation(): {cube_pos_after}")
+        except Exception as e:
+            print(f"🔍 Could not check cube position after get_observation(): {e}")
+        
+        print(f"🔄 [LIFECYCLE] RecoveryPolicy.reset() - about to check cube position")
+        
         # Check INITIAL cube position right after reset (only when nut is positioned)
         try:
             sim = self.env.env.env.env.env.sim
@@ -121,21 +170,24 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
             
             nut_pos = sim.data.body_xpos[obj_body_id['SquareNut']]
             
+            # CRITICAL DEBUG: Log nut position from simulation
+            print(f"🔍 SIMULATION NUT POSITION: {nut_pos}")
+            print(f"🔍 NUT AT ORIGIN: {np.allclose(nut_pos, [0, 0, 0], atol=1e-6)}")
+            
             # Only check if nut is properly positioned (not at origin)
             if not np.allclose(nut_pos, [0, 0, 0], atol=1e-6):
                 cube_body_id = sim.model.body_name2id('extra_cube_main')
                 cube_pos = sim.data.body_xpos[cube_body_id]
                 
-                distance = np.linalg.norm(nut_pos - cube_pos)
+                xy_distance = np.linalg.norm(nut_pos[:2] - cube_pos[:2])
                 print(f"🔍 INITIAL CUBE POSITION: Nut={nut_pos}, Cube={cube_pos}")
-                print(f"🔍 INITIAL DISTANCE: {distance:.4f}m")
+                print(f"🔍 INITIAL XY DISTANCE: {xy_distance:.4f}m")
                 
-                if distance < 0.02:
-                    print(f"❌ PROBLEM: Cube is overlapping with nut at initialization!")
-                elif distance > 0.15:
-                    print(f"❌ PROBLEM: Cube is too far from nut at initialization!")
+                if xy_distance < 0.1:
+                    print(f"❌ PROBLEM: Cube too close to nut! XY distance: {xy_distance:.4f}m")
+                    print(f"🔍 DEBUG: This suggests the cube position was reset after RandomSquare")
                 else:
-                    print(f"✅ INITIAL: Cube is properly positioned beside nut")
+                    print(f"✅ INITIAL: Cube is properly positioned beside nut (XY distance: {xy_distance:.4f}m)")
             else:
                 print(f"🔍 INITIAL: Nut not positioned yet, skipping cube check")
                 
@@ -287,6 +339,22 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         nut_pos = self.env.env.env.env.env.sim.data.body_xpos[self.env.env.env.env.env.obj_body_id['SquareNut']]
         nut_ori = self.env.env.env.env.env.sim.data.body_xmat[self.env.env.env.env.env.obj_body_id['SquareNut']].reshape(3, 3)
         nut_rot = R.from_matrix(nut_ori).as_euler('xyz')[2]
+        
+        # CRITICAL DEBUG: Log nut position during trajectory generation
+        print(f"🔍 TRAJECTORY GENERATION NUT POSITION: {nut_pos}")
+        print(f"🔍 TRAJECTORY GENERATION NUT AT ORIGIN: {np.allclose(nut_pos, [0, 0, 0], atol=1e-6)}")
+        
+        # DEBUG: Check cube position during trajectory generation
+        try:
+            cube_body_id = self.env.env.env.env.env.sim.model.body_name2id('extra_cube_main')
+            cube_pos = self.env.env.env.env.env.sim.data.body_xpos[cube_body_id]
+            xy_distance = np.linalg.norm(nut_pos[:2] - cube_pos[:2])
+            print(f"🔍 TRAJECTORY GENERATION CUBE POSITION: {cube_pos}")
+            print(f"🔍 TRAJECTORY GENERATION XY DISTANCE: {xy_distance:.4f}m")
+            if xy_distance < 0.1:
+                print(f"⚠️  WARNING: Cube too close to nut during trajectory generation!")
+        except Exception as e:
+            print(f"🔍 TRAJECTORY GENERATION CUBE CHECK ERROR: {e}")
         
         # Get peg position (log multiple times to detect any settling shift)
         peg_pos = np.array(self.env.env.env.env.env.sim.data.body_xpos[self.env.env.env.env.env.peg1_body_id])
@@ -785,12 +853,51 @@ def main(output_dir, device, num_episodes, num_side, seed):
         env.env.gif_recorder.stop()
         
         # Reset environment and policy
+        print(f"\n🔄 [LIFECYCLE] ========== EPISODE {ep_num} START ==========")
         env_seed = seed + ep_num
         env.seed(env_seed)
+        print(f"🔄 [LIFECYCLE] Calling env.reset() for episode {ep_num}")
         obs = env.reset()
+        print(f"🔄 [LIFECYCLE] env.reset() COMPLETE for episode {ep_num}")
+        
+        # Check cube position immediately after env.reset()
+        try:
+            sim = env.env.env.env.env.sim
+            cube_body_id = sim.model.body_name2id('extra_cube_main')
+            cube_pos_after_env_reset = sim.data.body_xpos[cube_body_id].copy()
+            obj_body_id = env.env.env.env.env.obj_body_id
+            nut_pos_after_env_reset = sim.data.body_xpos[obj_body_id['SquareNut']].copy()
+            distance = np.linalg.norm(nut_pos_after_env_reset - cube_pos_after_env_reset)
+            print(f"🔍 [LIFECYCLE] AFTER env.reset() - Nut: {nut_pos_after_env_reset}")
+            print(f"🔍 [LIFECYCLE] AFTER env.reset() - Cube: {cube_pos_after_env_reset}")
+            print(f"🔍 [LIFECYCLE] AFTER env.reset() - Distance: {distance:.4f}m")
+        except Exception as e:
+            print(f"🔍 [LIFECYCLE] Could not check positions after env.reset(): {e}")
         # Let physics settle briefly by commanding a hold-at-current-pose action
         try:
-            for _ in range(10):
+            for i in range(10):
+                # Check cube position before each step
+                if i == 0:  # Only check on first step to avoid spam
+                    try:
+                        sim = env.env.env.env.env.sim
+                        cube_body_id = sim.model.body_name2id('extra_cube_main')
+                        cube_pos_before_step = sim.data.body_xpos[cube_body_id].copy()
+                        model_pos_before_step = sim.model.body_pos[cube_body_id].copy()
+                        print(f"🔍 [PHYSICS] BEFORE env.step({i}):")
+                        print(f"🔍 [PHYSICS]   sim.data.body_xpos[{cube_body_id}] = {cube_pos_before_step}")
+                        print(f"🔍 [PHYSICS]   sim.model.body_pos[{cube_body_id}] = {model_pos_before_step}")
+                        
+                        # Check parent relationship
+                        parent_id = sim.model.body_parentid[cube_body_id]
+                        if parent_id != 0:
+                            parent_pos = sim.data.body_xpos[parent_id].copy()
+                            computed_abs = parent_pos + model_pos_before_step
+                            print(f"🔍 [PHYSICS]   Parent[{parent_id}] at: {parent_pos}")
+                            print(f"🔍 [PHYSICS]   Computed absolute: {computed_abs}")
+                        
+                    except Exception as e:
+                        print(f"🔍 [PHYSICS] Could not check cube before step {i}: {e}")
+                
                 cur = env.env.env.env.get_observation()
                 cur_pos = cur['robot0_eef_pos']
                 cur_quat = cur['robot0_eef_quat']
@@ -799,10 +906,69 @@ def main(output_dir, device, num_episodes, num_side, seed):
                 hold[0, :3] = cur_pos
                 hold[0, 3:6] = rotvec
                 hold[0, 6] = -1.0  # keep gripper open
+                
+                print(f"🔍 [PHYSICS] Calling env.step({i}) with hold action...")
                 obs, _, _, _ = env.step(hold)
+                print(f"🔍 [PHYSICS] env.step({i}) COMPLETE")
+                
+                # Check cube position after each step
+                if i == 0:  # Only check on first step to avoid spam
+                    try:
+                        sim = env.env.env.env.env.sim
+                        cube_body_id = sim.model.body_name2id('extra_cube_main')
+                        cube_pos_after_step = sim.data.body_xpos[cube_body_id].copy()
+                        model_pos_after_step = sim.model.body_pos[cube_body_id].copy()
+                        print(f"🔍 [PHYSICS] AFTER env.step({i}):")
+                        print(f"🔍 [PHYSICS]   sim.data.body_xpos[{cube_body_id}] = {cube_pos_after_step}")
+                        print(f"🔍 [PHYSICS]   sim.model.body_pos[{cube_body_id}] = {model_pos_after_step}")
+                        
+                        # Check if model position changed during env.step
+                        if np.allclose(model_pos_before_step, model_pos_after_step, atol=1e-6):
+                            print(f"🔍 [PHYSICS] ✅ Model position unchanged during env.step()")
+                        else:
+                            print(f"🔍 [PHYSICS] ❌ Model position CHANGED during env.step()!")
+                            print(f"🔍 [PHYSICS]     Before: {model_pos_before_step}")
+                            print(f"🔍 [PHYSICS]     After:  {model_pos_after_step}")
+                        
+                        # Check parent relationship after step
+                        parent_id = sim.model.body_parentid[cube_body_id]
+                        if parent_id != 0:
+                            parent_pos_after = sim.data.body_xpos[parent_id].copy()
+                            computed_abs_after = parent_pos_after + model_pos_after_step
+                            print(f"🔍 [PHYSICS]   Parent[{parent_id}] after: {parent_pos_after}")
+                            print(f"🔍 [PHYSICS]   Computed absolute after: {computed_abs_after}")
+                            
+                            if np.allclose(computed_abs_after, cube_pos_after_step, atol=1e-6):
+                                print(f"🔍 [PHYSICS] ✅ CONFIRMED: data_pos = parent_pos + model_pos")
+                            else:
+                                print(f"🔍 [PHYSICS] ❌ Coordinate relationship broken!")
+                        
+                    except Exception as e:
+                        print(f"🔍 [PHYSICS] Could not check cube after step {i}: {e}")
         except Exception:
             pass
+        print(f"🔄 [LIFECYCLE] Calling policy.reset()")
         policy.reset()
+        print(f"🔄 [LIFECYCLE] policy.reset() COMPLETE")
+        
+        # Check cube position immediately after policy.reset()
+        try:
+            sim = env.env.env.env.env.sim
+            cube_body_id = sim.model.body_name2id('extra_cube_main')
+            cube_pos_after_policy_reset = sim.data.body_xpos[cube_body_id].copy()
+            obj_body_id = env.env.env.env.env.obj_body_id
+            nut_pos_after_policy_reset = sim.data.body_xpos[obj_body_id['SquareNut']].copy()
+            distance = np.linalg.norm(nut_pos_after_policy_reset - cube_pos_after_policy_reset)
+            print(f"🔍 [LIFECYCLE] AFTER policy.reset() - Nut: {nut_pos_after_policy_reset}")
+            print(f"🔍 [LIFECYCLE] AFTER policy.reset() - Cube: {cube_pos_after_policy_reset}")
+            print(f"🔍 [LIFECYCLE] AFTER policy.reset() - Distance: {distance:.4f}m")
+            
+            if distance < 0.1:
+                print(f"❌ [LIFECYCLE] WARNING: Cube too close after policy.reset()!")
+            else:
+                print(f"✅ [LIFECYCLE] Cube position looks good after policy.reset()")
+        except Exception as e:
+            print(f"🔍 [LIFECYCLE] Could not check positions after policy.reset(): {e}")
         
         episode_trajectory = {"obs": [], "actions": []}
         success = False
