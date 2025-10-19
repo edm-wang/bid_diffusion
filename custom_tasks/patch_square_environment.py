@@ -1,24 +1,20 @@
 """
-Simple monkey-patch to replace NutAssemblySquare with our custom env globally.
+Simple monkey-patch to replace NutAssemblySquare with AffordanceCube globally.
 Import this at the very beginning of your eval/demo script.
 """
 
-# Choose preferred env implementation
-from custom_tasks.affordance_square import AffordanceSquare
-try:
-    from custom_tasks.random_square import RandomSquare as _PreferredSquare
-except Exception:
-    _PreferredSquare = AffordanceSquare
+# Use the consolidated AffordanceCube implementation
+from custom_tasks.affordance_cube import AffordanceCube
 
 # Patch class symbol
 import robosuite.environments.manipulation.nut_assembly as nut_assembly_module
-nut_assembly_module.NutAssemblySquare = _PreferredSquare
+nut_assembly_module.NutAssemblySquare = AffordanceCube
 
 # Patch registry
 try:
     from robosuite.environments.base import REGISTERED_ENVS
-    REGISTERED_ENVS["NutAssemblySquare"] = _PreferredSquare
+    REGISTERED_ENVS["NutAssemblySquare"] = AffordanceCube
 except Exception:
     pass
 
-print("✅ Monkey-patched NutAssemblySquare ->", _PreferredSquare.__name__)
+print("✅ Monkey-patched NutAssemblySquare -> AffordanceCube")

@@ -32,11 +32,11 @@ def create_env(env_meta, obs_keys):
         {'low_dim': obs_keys})
     
     # Ensure our custom environment is registered before instantiation
-    import custom_tasks.affordance_square  # registers AffordanceSquare
-    # Also alias NutAssemblySquare -> AffordanceSquare defensively, in case env_name isn't overridden
+    import custom_tasks.affordance_cube  # registers AffordanceCube
+    # Also alias NutAssemblySquare -> AffordanceCube defensively, in case env_name isn't overridden
     from robosuite.environments.base import REGISTERED_ENVS
-    from custom_tasks.affordance_square import AffordanceSquare as _AffordanceSquare
-    REGISTERED_ENVS["NutAssemblySquare"] = _AffordanceSquare
+    from custom_tasks.affordance_cube import AffordanceCube as _AffordanceCube
+    REGISTERED_ENVS["NutAssemblySquare"] = _AffordanceCube
     
     # Create the environment with our custom environment
     try:
