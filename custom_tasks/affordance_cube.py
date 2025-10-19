@@ -162,9 +162,33 @@ class AffordanceCube(NutAssemblySquare):
         
         return nut_xy + R @ local
     
+    def _randomize_cube_size(self):
+        """Randomize the cube size between 1.2 and 1.8 times the current size."""
+        try:
+            # Get current cube size from the model
+            geom_id = self.sim.model.geom_name2id('extra_cube_g0')
+            current_size = self.sim.model.geom_size[geom_id].copy()
+            
+            # Generate random scale factor between 1.2 and 1.8
+            scale_factor = self._rng.uniform(1.2, 1.8)
+            
+            # Apply scale to all dimensions
+            new_size = current_size * scale_factor
+            
+            # Update the geometry size in the model
+            self.sim.model.geom_size[geom_id] = new_size
+            
+            print(f"🎲 Cube size randomized: {current_size} -> {new_size} (scale: {scale_factor:.3f})")
+            
+        except Exception as e:
+            print(f"⚠️ Error randomizing cube size: {e}")
+
     def _place_cube_beside_nut(self):
         """Place the cube beside the nut at the configured offset."""
         try:
+            # Randomize cube size first
+            self._randomize_cube_size()
+            
             # Get nut position and orientation
             nut_pose = self.sim.data.body_xpos[self.obj_body_id['SquareNut']].copy()
             nut_mat = self.sim.data.body_xmat[self.obj_body_id['SquareNut']].copy()

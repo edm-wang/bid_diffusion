@@ -153,13 +153,13 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
 
         # First real waypoint in your trajectory is the 'approach' point:
         first_wp = self.trajectory[0]['action'].copy()
-        first_t  = self.trajectory[0]['t']  # should be 0 in your code
+        first_t  = self.trajectory[0]['t']  # should be 50 (matches expert_demo)
         
-        # Make sure we have a proper time difference
-        if first_t == 0:
-            # If the first waypoint is at t=0, we need to adjust it
-            self.trajectory[0]['t'] = 1
-            first_t = 1
+        # Make sure we have a proper time difference for bridge interpolation
+        if first_t <= warmup_steps:
+            # If the first waypoint is too close to warmup_steps, adjust it
+            self.trajectory[0]['t'] = warmup_steps + 1
+            first_t = warmup_steps + 1
 
         # 4) Build a 2-point bridge in front:
         #    wp0 = current pose (open gripper), wp1 = first approach (open gripper) at t=warmup_steps
@@ -228,13 +228,19 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
     
     def generate_trajectory_from_scratch(self):
         """Generate a fresh trajectory starting from t=0 instead of t=50."""
+        print(f"🔍 [RECOVERY] ===== TRAJECTORY GENERATION START =====")
+        
         # Use sim state like the original (robust and unambiguous)
         nut_pos = self.env.env.env.env.env.sim.data.body_xpos[self.env.env.env.env.env.obj_body_id['SquareNut']]
         nut_ori = self.env.env.env.env.env.sim.data.body_xmat[self.env.env.env.env.env.obj_body_id['SquareNut']].reshape(3, 3)
         nut_rot = R.from_matrix(nut_ori).as_euler('xyz')[2]
         
+        print(f"🔍 [RECOVERY] Nut position: {nut_pos}")
+        print(f"🔍 [RECOVERY] Nut rotation: {nut_rot}")
+        
         # Get peg position
         peg_pos = np.array(self.env.env.env.env.env.sim.data.body_xpos[self.env.env.env.env.env.peg1_body_id])
+        print(f"🔍 [RECOVERY] Peg position: {peg_pos}")
         
         # Get current grasp location and angle from parent class
         grasp_location = getattr(self, 'grasp_location', 'right')  # Default to 'right' if not set
@@ -259,7 +265,9 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         # Also set the grasp_location attribute for the parent class
         self.grasp_location = grasp_location
         
-        # Calculate positions (exact same as expert_demo.py)
+        print(f"🔍 [RECOVERY] Grasp location: {grasp_location}")
+        print(f"🔍 [RECOVERY] Initial angle: {angle}")
+        
         # Calculate grasp rotation (exact same logic as expert_demo.py)
         if -np.pi/2 < nut_rot < np.pi/2:
             pick_rot = nut_rot
@@ -271,6 +279,9 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
             pick_rot = nut_rot + np.pi
             angle = np.pi
         
+        print(f"🔍 [RECOVERY] Calculated pick_rot: {pick_rot}")
+        print(f"🔍 [RECOVERY] Calculated angle: {angle}")
+        
         # Calculate grasp position (exact same as expert_demo.py)
         grasp_pos = nut_pos.copy()
         grasp_pos[2] -= 0.062
@@ -281,14 +292,22 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         above_peg_pos = peg_pos.copy()
         above_peg_pos[2] += .25
         
-        offset1 = 0.05
-        offset2 = 0.08
+        offset1 = 0.05  # *** FIXED: Now matches expert_demo.py ***
+        offset2 = 0.07   # *** FIXED: Now matches expert_demo.py ***
         
+        print(f"🔍 [RECOVERY] *** FIXED: Using offset1={offset1}, offset2={offset2} (matches expert_demo) ***")
+        
+        # *** CRITICAL DEBUG: Show the difference between nut_rot and self.nut_rot ***
+        if hasattr(self, 'nut_rot'):
+            print(f"🔍 [RECOVERY] *** CRITICAL BUG FOUND: ***")
+            print(f"🔍 [RECOVERY]   Local nut_rot:  {nut_rot}")
+            print(f"🔍 [RECOVERY]   self.nut_rot:   {self.nut_rot}")
+            print(f"🔍 [RECOVERY]   Difference:     {abs(nut_rot - self.nut_rot)}")
         
         if grasp_location == 'handle':
             above_peg_pos[1] += offset2
-            grasp_pos[1] += offset2 * np.sin(self.nut_rot)
-            grasp_pos[0] += offset2 * np.cos(self.nut_rot)
+            grasp_pos[1] += offset2 * np.sin(nut_rot)  # *** CRITICAL FIX: Use nut_rot not self.nut_rot ***
+            grasp_pos[0] += offset2 * np.cos(nut_rot)  # *** CRITICAL FIX: Use nut_rot not self.nut_rot ***
         elif grasp_location == 'left':
             grasp_pos[1] -= offset1 * np.cos(pick_rot)
             grasp_pos[0] += offset1 * np.sin(pick_rot)
@@ -304,11 +323,18 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         top_peg_pos = above_peg_pos.copy()
         top_peg_pos[2] -= 0.10
         
-        # Generate trajectories starting from t=0
+        print(f"🔍 [RECOVERY] Final positions calculated:")
+        print(f"🔍 [RECOVERY]   grasp_pos: {grasp_pos}")
+        print(f"🔍 [RECOVERY]   above_nut_pos: {above_nut_pos}")
+        print(f"🔍 [RECOVERY]   above_peg_pos: {above_peg_pos}")
+        
+        # Generate trajectories starting from t=50 (same as expert_demo)
         self.trajectory = []
         self.trajectory_segments = []
         
-        t = 0  # Start from 0 instead of 50!
+        t = 50  # *** FIXED: Now matches expert_demo.py starting time ***
+        print(f"🔍 [RECOVERY] *** FIXED: Starting trajectory at t={t} (matches expert_demo) ***")
+        
         self.trajectory.append({"t": t, "action": np.concatenate([above_nut_pos, np.array([0., 3.14159, 3.14159 / 2 - pick_rot, -1])])})
         self.trajectory_segments.append('approach')
         t += 15
@@ -568,12 +594,12 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
             distance = np.linalg.norm(nut_pos - cube_pos)
             print(f"🔍 CUBE CHECK [{stage_name}]: Nut={nut_pos}, Cube={cube_pos}, Distance={distance:.4f}m")
             
-            if distance < 0.02:
-                print(f"⚠️  [{stage_name}] WARNING: Cube overlapping with nut!")
-            elif distance > 0.15:
-                print(f"⚠️  [{stage_name}] WARNING: Cube too far from nut!")
-            else:
-                print(f"✅ [{stage_name}] Cube position is good")
+            # if distance < 0.02:
+            #     # print(f"⚠️  [{stage_name}] WARNING: Cube overlapping with nut!")
+            # elif distance > 0.15:
+            #     # print(f"⚠️  [{stage_name}] WARNING: Cube too far from nut!")
+            # else:
+            #     print(f"✅ [{stage_name}] Cube position is good")
                 
         except Exception as e:
             print(f"🔍 CUBE CHECK [{stage_name}] ERROR: {e}")
@@ -637,13 +663,13 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
                 # Additional debug: Check if cube is still beside the nut
                 if not np.allclose(nut_pos, [0,0,0]) and not np.allclose(cube_pos, [0,0,0]):
                     distance = np.linalg.norm(nut_pos - cube_pos)
-                    print(f"🔍 CUBE POSITION CHECK: Distance between nut and cube: {distance:.4f}m")
-                    if distance < 0.02:  # Less than 2cm apart
-                        print(f"⚠️  WARNING: Cube is too close to nut! They might be overlapping!")
-                    elif distance > 0.15:  # More than 15cm apart
-                        print(f"⚠️  WARNING: Cube is too far from nut! Distance: {distance:.4f}m")
-                    else:
-                        print(f"✅ Cube position looks good - proper separation from nut")
+                    # print(f"🔍 CUBE POSITION CHECK: Distance between nut and cube: {distance:.4f}m")
+                    # if distance < 0.02:  # Less than 2cm apart
+                    #     print(f"⚠️  WARNING: Cube is too close to nut! They might be overlapping!")
+                    # elif distance > 0.15:  # More than 15cm apart
+                    #     print(f"⚠️  WARNING: Cube is too far from nut! Distance: {distance:.4f}m")
+                    # else:
+                    #     print(f"✅ Cube position looks good - proper separation from nut")
             except Exception as e:
                 print(f"🔍 DEBUG ERROR: {e}")
                 # Keep default values
@@ -698,6 +724,7 @@ def main(output_dir, device, num_episodes, num_side, seed):
         env_seed = seed + ep_num
         env.seed(env_seed)
         obs = env.reset()
+        # policy.reset()
         
         # Let physics settle briefly by commanding a hold-at-current-pose action
         try:
