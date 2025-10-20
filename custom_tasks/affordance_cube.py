@@ -187,7 +187,7 @@ class AffordanceCube(NutAssemblySquare):
         """Place the cube beside the nut at the configured offset."""
         try:
             # Randomize cube size first
-            self._randomize_cube_size()
+            # self._randomize_cube_size()
             
             # Get nut position and orientation
             nut_pose = self.sim.data.body_xpos[self.obj_body_id['SquareNut']].copy()
@@ -196,6 +196,10 @@ class AffordanceCube(NutAssemblySquare):
             
             # Choose which side to place cube on
             side = self._choose_side()
+            
+            # Store the cube placement side for strategy selection
+            self._cube_placement_side = side
+            print(f"🎲 CUBE PLACEMENT: Cube placed on '{side}' side of the nut")
             
             # Calculate target position in world XY
             nut_xy = nut_pose[:2]
@@ -279,6 +283,10 @@ class AffordanceCube(NutAssemblySquare):
                 self.sim.forward()
         except Exception as e:
             print(f"⚠️ Could not set cube position: {e}")
+    
+    def get_cube_placement_side(self):
+        """Get which side the cube was placed on."""
+        return getattr(self, '_cube_placement_side', 'handle')
 
 
 # Register the environment

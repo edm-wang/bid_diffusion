@@ -96,12 +96,25 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         super().__init__(env, enable_modes=enable_modes, enable_noise=enable_noise, **kwargs)
 
     def reset(self):
-        """Reset for new episode - use original reset logic."""
+        """Reset for new episode - use our own trajectory generation for first attempt."""
         self._attempt_count = 0
-        # Call parent reset to get original trajectory generation
-        super().reset()
         
-        # Store the current strategy from the parent's trajectory generation
+        # Get cube placement side to ensure first attempt fails
+        self._cube_placement_side = None
+        try:
+            # Try to get cube placement side from environment
+            if hasattr(self.env, 'env') and hasattr(self.env.env, 'env') and hasattr(self.env.env.env, 'env'):
+                base_env = self.env.env.env.env.env
+                if hasattr(base_env, 'get_cube_placement_side'):
+                    self._cube_placement_side = base_env.get_cube_placement_side()
+                    print(f"🎯 CUBE PLACEMENT: Cube placed on '{self._cube_placement_side}' side - will force this strategy for first attempt")
+        except Exception as e:
+            print(f"⚠️ Could not get cube placement side: {e}")
+        
+        # Use our own trajectory generation for first attempt instead of parent's
+        self.generate_initial_trajectory()
+        
+        # Store the current strategy
         if hasattr(self, '_current_grasp_location'):
             self._current_strategy = self._current_grasp_location
         elif hasattr(self, 'grasp_location'):
@@ -112,6 +125,143 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         self.initial_gripper_pos = initial_obs['robot0_eef_pos'].copy()
         self.initial_gripper_quat = initial_obs['robot0_eef_quat'].copy()
         self.initial_gripper_rot = R.from_quat(self.initial_gripper_quat).as_euler('xyz')[2]
+    
+    def generate_initial_trajectory(self):
+        """Generate trajectory for first attempt with forced cube placement side strategy."""
+        # Copy parent's generate_trajectory logic but with strategy override
+        self.nut_pos = self.env.env.env.env.env.sim.data.body_xpos[self.env.env.env.env.env.obj_body_id['SquareNut']]
+        self.nut_ori = self.env.env.env.env.env.sim.data.body_xmat[self.env.env.env.env.env.obj_body_id['SquareNut']].reshape(3, 3)
+        quat = R.from_matrix(self.nut_ori).as_quat()
+        self.nut_ori = R.from_matrix(self.nut_ori).as_euler('xyz')
+        self.nut_rot = self.nut_ori[2]
+
+        # Override strategy selection for first attempt only
+        if self._cube_placement_side:
+            grasp_location = self._cube_placement_side
+            print(f"🎯 FORCING STRATEGY: Using '{grasp_location}' (cube side) for first attempt")
+        else:
+            # Use parent's normal strategy selection
+            if self.enable_modes:
+                grasp_location = random.choice(['handle', 'right', 'left'])
+            else:
+                grasp_location = 'handle'
+
+        # Store grasp location for video naming
+        self._current_grasp_location = grasp_location
+
+        # Calculate grasp rotation
+        print(f"Grasping {grasp_location}")
+
+        if -np.pi/2 < self.nut_rot < np.pi/2:
+            pick_rot = self.nut_rot
+            angle = 0
+        elif self.nut_rot > np.pi/2:
+            pick_rot = self.nut_rot - np.pi
+            angle = np.pi
+        else:
+            pick_rot = self.nut_rot + np.pi
+            angle = np.pi
+
+        # Calculate grasp position
+        peg_pos = np.array(self.env.env.env.env.env.sim.data.body_xpos[self.env.env.env.env.env.peg1_body_id])
+        grasp_pos = self.nut_pos.copy()
+        grasp_pos[2] -= 0.062
+
+        above_nut_pos = grasp_pos.copy()
+        above_nut_pos[2] += .2
+
+        above_peg_pos = peg_pos.copy()
+        above_peg_pos[2] += .25
+
+        offset1 = 0.032
+        offset2 = 0.07
+
+        if grasp_location == 'handle':
+            above_peg_pos[1] += offset2
+            grasp_pos[1] += offset2 * np.sin(self.nut_rot)
+            grasp_pos[0] += offset2 * np.cos(self.nut_rot)
+        elif grasp_location == 'left':
+            grasp_pos[1] -= offset1 * np.cos(pick_rot)
+            grasp_pos[0] += offset1 * np.sin(pick_rot)
+        elif grasp_location == 'right':
+            grasp_pos[1] += offset1 * np.cos(pick_rot)
+            grasp_pos[0] -= offset1 * np.sin(pick_rot)
+        
+        if (grasp_location == 'right' and angle == 0) or (grasp_location == 'left' and angle == np.pi):
+            above_peg_pos[0] -= offset1
+        elif (grasp_location == 'left' and angle == 0) or (grasp_location == 'right' and angle == np.pi):
+            above_peg_pos[0] += offset2
+
+        top_peg_pos = above_peg_pos.copy()
+        top_peg_pos[2] -= 0.10
+
+        # Generate trajectories (copy from parent)
+        self.trajectory = []
+        self.trajectory_segments = []
+        
+        t = 50
+        self.trajectory.append({"t": t, "action": np.concatenate([above_nut_pos, np.array([0., 3.14159, 3.14159 / 2 - pick_rot, -1])])})
+        self.trajectory_segments.append('approach')
+        t += 15
+
+        if self.noise_injector.enabled:
+            curved_traj_1 = self.generate_curved_trajectory(above_nut_pos, grasp_pos, np.random.uniform(low=0.25, high=0.75),np.random.uniform(low=0., high=0.1), 30)
+            curved_traj_2 = self.generate_curved_trajectory(grasp_pos, above_nut_pos, np.random.uniform(low=0.25, high=0.75),np.random.uniform(low=0.16, high=0.2), 30)
+            curved_traj_3 = self.generate_curved_trajectory(above_nut_pos, above_peg_pos, np.random.uniform(low=0.25, high=0.75),np.random.uniform(low=0.33, high=0.4), 45)
+            curved_traj_4 = self.generate_curved_trajectory(above_peg_pos, top_peg_pos, np.random.uniform(low=0.25, high=0.75),0.0, 30)
+        else:
+            curved_traj_1 = self.generate_curved_trajectory(above_nut_pos, grasp_pos, 0.5,0.1, 30)
+            curved_traj_2 = self.generate_curved_trajectory(grasp_pos, above_nut_pos, 0.5,0.2, 30)
+            curved_traj_3 = self.generate_curved_trajectory(above_nut_pos, above_peg_pos, 0.5,0.4, 45)
+            curved_traj_4 = self.generate_curved_trajectory(above_peg_pos, top_peg_pos, 0.5,0.0, 30)
+
+        # Segment 1: Above Nut -> Grasp Position (descent to grasp)
+        for t, point in enumerate(curved_traj_1, start=t+1):
+            self.trajectory.append({"t": t, "action": np.concatenate([point, np.array([0., 3.14159, 3.14159 / 2 - pick_rot, -1])])})
+            self.trajectory_segments.append('grasp_descent')
+
+        # Segment 2: Grasp Position (grasp)
+        self.trajectory.append({"t": t+1, "action": np.concatenate([grasp_pos, np.array([0., 3.14159, 3.14159 / 2 - pick_rot, -1])])})
+        self.trajectory_segments.append('grasp')
+        t += 1
+
+        # Segment 3: Grasp Position -> Above Nut (lift)
+        for t, point in enumerate(curved_traj_2, start=t+1):
+            self.trajectory.append({"t": t, "action": np.concatenate([point, np.array([0., 3.14159, 3.14159 / 2 - pick_rot, -1])])})
+            self.trajectory_segments.append('lift')
+
+        # Segment 4: Above Nut (reorient)
+        self.trajectory.append({"t": t+1, "action": np.concatenate([above_nut_pos, np.array([0., 3.14159, 3.14159 / 2 - pick_rot, -1])])})
+        self.trajectory_segments.append('reorient')
+        t += 1
+
+        # Segment 5: Above Nut -> Above Peg (transport)
+        for t, point in enumerate(curved_traj_3, start=t+1):
+            self.trajectory.append({"t": t, "action": np.concatenate([point, np.array([0., 3.14159, 3.14159 / 2 - pick_rot, -1])])})
+            self.trajectory_segments.append('transport')
+
+        # Segment 6: Above Peg -> Top Peg (place_descent)
+        for t, point in enumerate(curved_traj_4, start=t+1):
+            self.trajectory.append({"t": t, "action": np.concatenate([point, np.array([0., 3.14159, 3.14159 / 2 - pick_rot, -1])])})
+            self.trajectory_segments.append('place_descent')
+
+        # Segment 7: Release and retract
+        self.trajectory.append({"t": t+1, "action": np.concatenate([top_peg_pos, np.array([0., 3.14159, 3.14159 / 2 - pick_rot, 1])])})
+        self.trajectory_segments.append('release')
+        self.trajectory.append({"t": t+2, "action": np.concatenate([above_peg_pos, np.array([0., 3.14159, 3.14159 / 2 - pick_rot, 1])])})
+        self.trajectory_segments.append('retract')
+
+        # Store trajectory waypoints for noise injection
+        self.trajectory_waypoints = [item["action"] for item in self.trajectory]
+        
+        # Initialize missing attributes from parent's reset method
+        self.noise_injector.reset()
+        self.actions_history = []
+        
+        cur_xyz = self.env.env.env.env.get_observation()['robot0_eef_pos']
+        self.last_t = 0
+        self.last_action = np.concatenate([cur_xyz, np.array([0., 3.14159, 3.14159/2, 0.])])
+        self.step_num = 0
 
     def soft_restart_from_here(self, *, warmup_steps: int = 20, next_strategy: str = None):
         """
