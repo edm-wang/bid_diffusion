@@ -33,6 +33,10 @@ from datetime import datetime
 
 import ipdb
 
+# Demo: 0.032 and 0.07
+SIDE_OFFSET = 0.04
+HANDLE_OFFSET = 0.08
+
 # Fix imports by adding root directory to sys.path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -173,8 +177,8 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         above_peg_pos = peg_pos.copy()
         above_peg_pos[2] += .25
 
-        offset1 = 0.032
-        offset2 = 0.07
+        offset1 = SIDE_OFFSET
+        offset2 = HANDLE_OFFSET
 
         if grasp_location == 'handle':
             above_peg_pos[1] += offset2
@@ -186,6 +190,9 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         elif grasp_location == 'right':
             grasp_pos[1] += offset1 * np.cos(pick_rot)
             grasp_pos[0] -= offset1 * np.sin(pick_rot)
+
+        print(f"Grasp position: {grasp_pos}")
+        print(f"Above peg position: {above_peg_pos}")
         
         if (grasp_location == 'right' and angle == 0) or (grasp_location == 'left' and angle == np.pi):
             above_peg_pos[0] -= offset1
@@ -214,41 +221,46 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
             curved_traj_2 = self.generate_curved_trajectory(grasp_pos, above_nut_pos, 0.5,0.2, 30)
             curved_traj_3 = self.generate_curved_trajectory(above_nut_pos, above_peg_pos, 0.5,0.4, 45)
             curved_traj_4 = self.generate_curved_trajectory(above_peg_pos, top_peg_pos, 0.5,0.0, 30)
-
-        # Segment 1: Above Nut -> Grasp Position (descent to grasp)
+# Segment 1: Above Nut -> Grasp Position (descent to grasp)
         for t, point in enumerate(curved_traj_1, start=t+1):
             self.trajectory.append({"t": t, "action": np.concatenate([point, np.array([0., 3.14159, 3.14159 / 2 - pick_rot, -1])])})
             self.trajectory_segments.append('grasp_descent')
-
-        # Segment 2: Grasp Position (grasp)
-        self.trajectory.append({"t": t+1, "action": np.concatenate([grasp_pos, np.array([0., 3.14159, 3.14159 / 2 - pick_rot, -1])])})
+        t += 10 # <-- Also, give 10 steps like in your recovery fn
+        
+        # Grasp action
+        self.trajectory.append({"t": t, "action": np.concatenate([grasp_pos, np.array([0., 3.14159, 3.14159 / 2 - pick_rot, 1.])])}) # <--- FIXED
         self.trajectory_segments.append('grasp')
-        t += 1
-
-        # Segment 3: Grasp Position -> Above Nut (lift)
+        
+        # Segment 2: Grasp Position -> Above Nut (lift)
         for t, point in enumerate(curved_traj_2, start=t+1):
-            self.trajectory.append({"t": t, "action": np.concatenate([point, np.array([0., 3.14159, 3.14159 / 2 - pick_rot, -1])])})
+            self.trajectory.append({"t": t, "action": np.concatenate([point, np.array([0., 3.14159, 3.14159 / 2 - pick_rot, 1.])])}) # <--- FIXED
             self.trajectory_segments.append('lift')
-
-        # Segment 4: Above Nut (reorient)
-        self.trajectory.append({"t": t+1, "action": np.concatenate([above_nut_pos, np.array([0., 3.14159, 3.14159 / 2 - pick_rot, -1])])})
+        t += 50 # <-- Also, give 50 steps like in your recovery fn
+        
+        # Reorientation
+        # Note: 'point' is the last point from curved_traj_2, which is above_nut_pos
+        self.trajectory.append({"t": t, "action": np.concatenate([point, np.array([0., 3.14159, angle, 1.])])}) # <--- FIXED (used 'angle' and '1')
         self.trajectory_segments.append('reorient')
-        t += 1
-
-        # Segment 5: Above Nut -> Above Peg (transport)
+        
+        t += 20 # <-- Also, give 20 steps like in your recovery fn
+        
+        # Above Nut (Aligned) -> Above Peg (transport)
         for t, point in enumerate(curved_traj_3, start=t+1):
-            self.trajectory.append({"t": t, "action": np.concatenate([point, np.array([0., 3.14159, 3.14159 / 2 - pick_rot, -1])])})
+            self.trajectory.append({"t": t, "action": np.concatenate([point, np.array([0., 3.14159, angle, 1.])])}) # <--- FIXED (used 'angle' and '1')
             self.trajectory_segments.append('transport')
-
-        # Segment 6: Above Peg -> Top Peg (place_descent)
+            
+        # Descent to peg (place_descent)
         for t, point in enumerate(curved_traj_4, start=t+1):
-            self.trajectory.append({"t": t, "action": np.concatenate([point, np.array([0., 3.14159, 3.14159 / 2 - pick_rot, -1])])})
+            self.trajectory.append({"t": t, "action": np.concatenate([point, np.array([0., 3.14159, angle, 1.])])}) # <--- FIXED (used 'angle' and '1')
             self.trajectory_segments.append('place_descent')
 
-        # Segment 7: Release and retract
-        self.trajectory.append({"t": t+1, "action": np.concatenate([top_peg_pos, np.array([0., 3.14159, 3.14159 / 2 - pick_rot, 1])])})
+        # Release and retract
+        release_time = t + 1
+        retract_time = t + 80 # <-- Also, use 80 steps like in your recovery fn
+        
+        self.trajectory.append({"t": release_time, "action": np.concatenate([top_peg_pos, np.array([0., 3.14159, angle, -1.])])}) # <--- FIXED
         self.trajectory_segments.append('release')
-        self.trajectory.append({"t": t+2, "action": np.concatenate([above_peg_pos, np.array([0., 3.14159, 3.14159 / 2 - pick_rot, 1])])})
+        self.trajectory.append({"t": retract_time, "action": np.concatenate([above_nut_pos, np.array([0., 3.14159, angle, -1.])])}) # <--- FIXED
         self.trajectory_segments.append('retract')
 
         # Store trajectory waypoints for noise injection
@@ -299,7 +311,7 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
                 _obs, _, _, _ = self.env.step(hold)
         except Exception:
             pass
-        self.generate_trajectory_from_scratch()
+        self.generate_subsequent_trajectory()
 
         # First real waypoint in your trajectory is the 'approach' point:
         first_wp = self.trajectory[0]['action'].copy()
@@ -376,7 +388,7 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         # Soft restart right here — no environment reset
         return self.soft_restart_from_here(warmup_steps=20, next_strategy=next_strategy)
     
-    def generate_trajectory_from_scratch(self):
+    def generate_subsequent_trajectory(self):
         """Generate a fresh trajectory starting from t=0 instead of t=50."""
         print(f"🔍 [RECOVERY] ===== TRAJECTORY GENERATION START =====")
         
@@ -442,11 +454,9 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         above_peg_pos = peg_pos.copy()
         above_peg_pos[2] += .25
         
-        offset1 = 0.05  # *** FIXED: Now matches expert_demo.py ***
-        offset2 = 0.07   # *** FIXED: Now matches expert_demo.py ***
-        
-        print(f"🔍 [RECOVERY] *** FIXED: Using offset1={offset1}, offset2={offset2} (matches expert_demo) ***")
-        
+        offset1 = SIDE_OFFSET
+        offset2 = HANDLE_OFFSET
+                
         # *** CRITICAL DEBUG: Show the difference between nut_rot and self.nut_rot ***
         if hasattr(self, 'nut_rot'):
             print(f"🔍 [RECOVERY] *** CRITICAL BUG FOUND: ***")
@@ -464,6 +474,9 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         elif grasp_location == 'right':
             grasp_pos[1] += offset1 * np.cos(pick_rot)
             grasp_pos[0] -= offset1 * np.sin(pick_rot)
+
+        print(f"Grasp position: {grasp_pos}")
+        print(f"Above peg position: {above_peg_pos}")
         
         if (grasp_location == 'right' and angle == 0) or (grasp_location == 'left' and angle == np.pi):
             above_peg_pos[0] -= offset1
@@ -774,9 +787,9 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
                 if hasattr(self, 'trajectory') and self.trajectory and len(self.trajectory) > 0:
                     grasp_target_xyz = self.trajectory[0]['action'][:3]
                 
-                # Access simulation safely - use the same path as in generate_trajectory_from_scratch
+                # Access simulation safely - use the same path as in generate_subsequent_trajectory
                 try:
-                    # Try the path that works in generate_trajectory_from_scratch
+                    # Try the path that works in generate_subsequent_trajectory
                     sim = self.env.env.env.env.env.sim
                     obj_body_id = self.env.env.env.env.env.obj_body_id
                     
