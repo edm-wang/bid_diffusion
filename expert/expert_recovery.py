@@ -34,8 +34,8 @@ from datetime import datetime
 import ipdb
 
 # Demo: 0.032 and 0.07
-SIDE_OFFSET = 0.04
-HANDLE_OFFSET = 0.08
+SIDE_OFFSET = 0.032
+HANDLE_OFFSET = 0.07
 
 # Fix imports by adding root directory to sys.path
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -739,23 +739,6 @@ def main(output_dir, device, num_episodes, num_side, seed):
         env_seed = seed + ep_num
         env.seed(env_seed)
         obs = env.reset()
-        # policy.reset()
-        
-        # Let physics settle briefly by commanding a hold-at-current-pose action
-        try:
-            for _ in range(10):
-                cur = env.env.env.env.get_observation()
-                cur_pos = cur['robot0_eef_pos']
-                cur_quat = cur['robot0_eef_quat']
-                rotvec = R.from_quat(cur_quat).as_rotvec()
-                hold = np.zeros((1, 7))
-                hold[0, :3] = cur_pos
-                hold[0, 3:6] = rotvec
-                hold[0, 6] = -1.0  # keep gripper open
-                obs, _, _, _ = env.step(hold)
-        except Exception:
-            pass
-        
         policy.reset()
         
         episode_trajectory = {"obs": [], "actions": []}
