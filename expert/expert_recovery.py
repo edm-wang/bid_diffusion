@@ -167,8 +167,8 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         obs = self.env.env.env.env.get_observation()
         cur_pos = obs['robot0_eef_pos'].copy()
         cur_quat = obs['robot0_eef_quat'].copy()
-        cur_euler = R.from_quat(cur_quat).as_euler('xyz')
-        cur_euler = np.array([cur_euler[0], cur_euler[1], cur_euler[2]])
+        # cur_euler = R.from_quat(cur_quat).as_euler('xyz')
+        # cur_euler = np.array([cur_euler[0], cur_euler[1], cur_euler[2]])
 
         # safety: clamp Z up a bit if under the table; optional
         cur_pos[2] = max(cur_pos[2], 0.05)
@@ -180,19 +180,6 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
 
         # 3) Rebuild the canonical main trajectory starting at t=0 (your existing method)
         # Let physics settle briefly by holding current pose before re-reading target peg pose
-        try:
-            for _ in range(5):
-                cur = self.env.env.env.env.get_observation()
-                cur_pos = cur['robot0_eef_pos']
-                cur_quat = cur['robot0_eef_quat']
-                rotvec = R.from_quat(cur_quat).as_rotvec()
-                hold = np.zeros((1, 7))
-                hold[0, :3] = cur_pos
-                hold[0, 3:6] = rotvec
-                hold[0, 6] = -1.0
-                _obs, _, _, _ = self.env.step(hold)
-        except Exception:
-            pass
         self.generate_subsequent_trajectory()
 
         # First real waypoint in your trajectory is the 'approach' point:
@@ -207,7 +194,8 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
 
         # 4) Build a 2-point bridge in front:
         #    wp0 = current pose (open gripper), wp1 = first approach (open gripper) at t=warmup_steps
-        bridge_start = np.concatenate([cur_pos, np.array([cur_euler[0], np.pi, cur_euler[2], -1.0])])
+        perfect_ori = np.array([0., 3.14159, 3.14159/2])
+        bridge_start = np.concatenate([cur_pos, perfect_ori, np.array([-1.0])])
         bridge_goal  = first_wp.copy()
         bridge_goal[6] = -1.0  # open during approach
 
@@ -344,6 +332,15 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         grasp_pos = nut_pos.copy()
         grasp_pos[2] -= 0.062
         
+        # FORCE FIRST ATTEMPT TO FAIL: Add large offset to initial grasp
+        if is_initial:
+            print(f"🎯 [TRAJECTORY] FORCING FIRST ATTEMPT TO FAIL - Adding large offset!")
+            # Add a large offset to make the grasp miss completely
+            grasp_pos[0] += 0.15  # 15cm offset in X direction
+            grasp_pos[1] += 0.15  # 15cm offset in Y direction
+            print(f"🎯 [TRAJECTORY] Original grasp_pos: {nut_pos - np.array([0, 0, 0.062])}")
+            print(f"🎯 [TRAJECTORY] Modified grasp_pos: {grasp_pos}")
+        
         above_nut_pos = grasp_pos.copy()
         above_nut_pos[2] += .2
         
@@ -459,7 +456,23 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         self.trajectory_segments.append('release')
         self.trajectory.append({"t": retract_time, "action": np.concatenate([above_nut_pos, np.array([0., 3.14159, angle, -1.])])})
         self.trajectory_segments.append('retract')
+
+        # *** ADDING DEBUGGING SCRIPTS ***
+        # print(f"🔍🔍🔍🔍🔍🔍🔍🔍🔍 NEW DEBUG PLAN 🔍🔍🔍🔍🔍🔍🔍🔍🔍")
+        # print(f"Current Attempt: {self._attempt_count}")
+        # print(f"Is Initial: {is_initial}")
+        # print(f"\n[DEBUG PLAN att={self._attempt_count} is_initial={is_initial}]")
+        # print(f"  Grasp Location: {grasp_location}")
+        # print(f"  Grasp Pos: {grasp_pos}")
+        # print(f"  Above Nut Pos: {above_nut_pos}")
+        # print(f"  Above Peg Pos: {above_peg_pos}")
+        # print(f"  Top Peg Pos: {top_peg_pos}")
         
+        # This will show the raw, un-bridged trajectory
+        print(f"  Trajectory Waypoint 0: t={self.trajectory[0]['t']}, pos={self.trajectory[0]['action'][:3]}")
+        print(f"  Trajectory Waypoint 1: t={self.trajectory[1]['t']}, pos={self.trajectory[1]['action'][:3]}")
+        print(f"\n")
+
         # Set interpolation bookkeeping
         if is_initial:
             # For initial trajectory, start interpolating from the CURRENT EEF pose at t=0
@@ -489,40 +502,6 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         """Generate a fresh trajectory starting from t=0 instead of t=50."""
         return self.generate_trajectory(is_initial=False)
     
-    def _generate_recovery_trajectory(self):
-        """Generate a smooth trajectory to return to the initial gripper position."""
-        # Get current robot position from the environment
-        current_obs = self.env.env.env.env.get_observation()
-        current_pos = current_obs['robot0_eef_pos'].copy()
-        current_quat = current_obs['robot0_eef_quat'].copy()
-        current_rot = R.from_quat(current_quat).as_euler('xyz')[2]
-        
-        # Get the initial gripper position (stored during reset)
-        initial_pos = self.initial_gripper_pos.copy()
-        initial_rot = self.initial_gripper_rot
-        
-        # Create recovery trajectory using the same method as original
-        # Generate curved trajectory from current position to initial position
-        if hasattr(self, 'noise_injector') and self.noise_injector.enabled:
-            recovery_traj = self.generate_curved_trajectory(
-                current_pos, initial_pos, 
-                np.random.uniform(low=0.25, high=0.75),
-                np.random.uniform(low=0.0, high=0.1), 
-                20
-            )
-        else:
-            recovery_traj = self.generate_curved_trajectory(
-                current_pos, initial_pos, 0.5, 0.05, 20
-            )
-        
-        # Convert to trajectory format with time steps
-        self.recovery_trajectory = []
-        t = 0
-        for point in recovery_traj:
-            action = np.concatenate([point, np.array([0., 3.14159, 3.14159/2 - initial_rot, 1.0])])
-            self.recovery_trajectory.append({"t": t, "action": action})
-            t += 10  # 10 time steps per waypoint for slower, more visible recovery
-    
     def predict_action(self, obs):
         """Enhanced predict_action that uses parent's logic."""
         # Check if trajectory is empty (completed)
@@ -541,6 +520,12 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         # Check if trajectory is empty
         if not self.trajectory:
             return np.zeros((1, 7))
+
+        # if self.step_num <= 5 or (self.step_num >= 48 and self.step_num <= 52) or (self.step_num >= 18 and self.step_num <= 22):
+        #     print(f"🔍🔍🔍🔍🔍🔍🔍🔍🔍 EXECUTING TRAJECTORY 🔍🔍🔍🔍🔍🔍🔍🔍🔍")
+        #     print(f"[EXECUTE att={self._attempt_count+1} t={self.step_num}] last_t={self.last_t} | next_t={self.trajectory[0]['t']} | time_diff={self.trajectory[0]['t'] - self.last_t}")
+        #     print(f"    Interpolating from: {self.last_action[:3]}")
+        #     print(f"    Interpolating to:   {self.trajectory[0]['action'][:3]}")
         
         # Use the EXACT same logic as expert_demo.py
         if self.step_num == self.trajectory[0]["t"]:
@@ -747,22 +732,34 @@ def main(output_dir, device, num_episodes, num_side, seed):
         
         # Try up to 5 attempts within the same episode
         while not success and attempt < 5:
+            print(f"\n🚀 [ATTEMPT {attempt + 1}/5] Starting new attempt...")
+            
             # Generate trajectory for this attempt
             if attempt > 0:
+                print(f"🔄 [ATTEMPT {attempt + 1}] Trying new strategy without resetting environment...")
                 # Try new strategy without resetting environment
                 if not policy.try_new_strategy():
+                    print(f"❌ [ATTEMPT {attempt + 1}] No more strategies available, breaking...")
                     break
+                print(f"✅ [ATTEMPT {attempt + 1}] New strategy selected: {policy._current_strategy}")
+            else:
+                print(f"🎯 [ATTEMPT {attempt + 1}] Using initial trajectory (WILL FAIL ON PURPOSE)...")
             
             # Execute the trajectory
             step_count = 0
             max_steps = 500  # Same as expert_demo.py to allow for full trajectory
             
             for step in range(max_steps):
+                # Print progress every 50 steps
+                if step % 50 == 0:
+                    current_segment = policy.get_current_segment()
+                    print(f"📊 [ATTEMPT {attempt + 1}] Step {step}/{max_steps}, Segment: {current_segment}")
                 
                 action = policy.predict_action(obs)
                 
                 # Check if we should break out and restart with new attempt
                 if hasattr(policy, '_should_break') and policy._should_break:
+                    print(f"🔄 [ATTEMPT {attempt + 1}] Breaking out at step {step} - strategy failed, trying new approach...")
                     policy._should_break = False  # Reset the flag
                     break
                 
@@ -776,20 +773,23 @@ def main(output_dir, device, num_episodes, num_side, seed):
                 
                 # Check for success using environment reward (same as expert_demo.py)
                 if reward >= 1.0:
+                    print(f"🎉 [ATTEMPT {attempt + 1}] SUCCESS! Reward: {reward}")
                     success = True
                     break
                 
                 # Check if we've completed the trajectory (both recovery and main)
                 # Exit the execution loop when the main trajectory is complete
                 if len(policy.trajectory) == 0:
+                    print(f"📋 [ATTEMPT {attempt + 1}] Trajectory completed at step {step}")
                     break
             
             attempt += 1
         
         if success:
-            print(f"✅ Episode {ep_num} completed successfully!")
+            print(f"✅ Episode {ep_num} completed successfully in {attempt} attempts!")
         else:
             print(f"❌ Episode {ep_num} failed after {attempt} attempts")
+            print(f"📊 Failed strategies: {list(policy._failed_strategies)}")
         
         # Save episode trajectory
         trajectories.append(episode_trajectory)
