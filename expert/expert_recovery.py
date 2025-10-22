@@ -59,6 +59,8 @@ from diffusion_policy.env_runner.robomimic_lowdim_runner import create_env as ro
 # Import exact classes from expert_demo.py
 from expert.expert_demo import NoiseInjector, SquareSideScriptedPolicy
 
+from custom_tasks.patch_square_environment import *  # noqa: F401,F403
+
 # from custom_tasks.patch_square_environment import *  # noqa: F401,F403
 
 def create_env():
@@ -208,6 +210,13 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         if warmup_steps <= 1:
             warmup_steps = 2
             bridge[1]["t"] = warmup_steps
+
+        # print(f"Self trajectory before: {self.trajectory}")
+
+        # # Pop the first waypoint since the bridge already goes there
+        # self.trajectory.pop(0)
+
+        # print(f"Removed first waypoint from self trajectory: {self.trajectory}")
 
         # 5) Shift all your existing waypoints by +warmup_steps
         shifted = []
