@@ -341,8 +341,9 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
             print(f"🎯 [TRAJECTORY] Original grasp_pos: {nut_pos - np.array([0, 0, 0.062])}")
             print(f"🎯 [TRAJECTORY] Modified grasp_pos: {grasp_pos}")
         
-        above_nut_pos = grasp_pos.copy()
-        above_nut_pos[2] += .2
+        # DO NOT calculate above_nut_pos here; do it after grasp_pos is final
+        # above_nut_pos = grasp_pos.copy()
+        # above_nut_pos[2] += .2
         
         above_peg_pos = peg_pos.copy()
         above_peg_pos[2] += .25
@@ -385,6 +386,10 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         elif (grasp_location == 'left' and angle == 0) or (grasp_location == 'right' and angle == np.pi):
             above_peg_pos[0] += offset2
         
+        # Calculate above nut pos after grasp pos is final!
+        above_nut_pos = grasp_pos.copy()
+        above_nut_pos[2] += .2
+
         top_peg_pos = above_peg_pos.copy()
         top_peg_pos[2] -= 0.10
         

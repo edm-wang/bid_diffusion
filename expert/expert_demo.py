@@ -487,8 +487,8 @@ class SquareSideScriptedPolicy(SmoothScriptedPolicy):
         grasp_pos = self.nut_pos.copy()
         grasp_pos[2] -= 0.062
 
-        above_nut_pos = grasp_pos.copy()
-        above_nut_pos[2] += .2
+        # above_nut_pos = grasp_pos.copy()
+        # above_nut_pos[2] += .2
 
         above_peg_pos = peg_pos.copy()
         above_peg_pos[2] += .25
@@ -512,6 +512,10 @@ class SquareSideScriptedPolicy(SmoothScriptedPolicy):
             above_peg_pos[0] -= offset1
         elif (grasp_location == 'left' and angle == 0) or (grasp_location == 'right' and angle == np.pi):
             above_peg_pos[0] += offset2
+
+        # Calculate above nut pos after grasp pos is final!
+        above_nut_pos = grasp_pos.copy()
+        above_nut_pos[2] += .2
 
         top_peg_pos = above_peg_pos.copy()
         top_peg_pos[2] -= 0.10
