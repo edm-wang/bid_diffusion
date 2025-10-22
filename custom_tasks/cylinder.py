@@ -42,7 +42,7 @@ class AffordanceCylinder(NutAssemblySquare):
                  cylinder_radius=0.01,
                  cylinder_height=0.04,
                  cylinder_xy_jitter=0.0,
-                 cylinder_size_scale_range=(1.0, 1.0),
+                 cylinder_size_scale_range=(1.5, 3.0),
                  rng_seed=None,
                  cylinder_side="random",
                  handle_offset=HANDLE_OFFSET,  # distance from nut center to handle side (m)
@@ -124,7 +124,13 @@ class AffordanceCylinder(NutAssemblySquare):
         # Call parent reset
         obs = super().reset()
         
-        # Place the cylinder beside the nut
+        # Let the nut settle with physics steps before placing cylinder
+        # This prevents collisions that would push the nut away from its intended position
+        settle_steps = 25  # Enough for nut to settle, not too many to slow down reset
+        for _ in range(settle_steps):
+            self.sim.step()
+        
+        # Now place the cylinder beside the settled nut
         if self._add_cylinder_flag:
             self._place_cylinder_beside_nut()
         
@@ -159,7 +165,7 @@ class AffordanceCylinder(NutAssemblySquare):
         R = self._rot2d(nut_yaw)
         
         if side == "handle":
-            local = np.array([self._handle_offset, 0.0])  # +X in nut frame
+            local = np.array([self._handle_offset, self._handle_offset])  # +X +Y
         elif side == "left":
             local = np.array([0.0, self._side_offset])  # +Y in nut frame
         elif side == "right":
@@ -178,14 +184,14 @@ class AffordanceCylinder(NutAssemblySquare):
             current_half_length = self.sim.model.geom_size[geom_id][1]  # half_length is second element
             
             # Generate random scale factor between 1.2 and 1.8
-            scale_factor = self._rng.uniform(1.2, 1.8)
+            scale_factor = self._rng.uniform(self._cylinder_size_scale_range[0], self._cylinder_size_scale_range[1])
             
             # Apply scale to both radius and half_length
             new_radius = current_radius * scale_factor
             new_half_length = current_half_length * scale_factor
             
             # Update the geometry size in the model
-            self.sim.model.geom_size[geom_id] = [new_radius, new_half_length]
+            self.sim.model.geom_size[geom_id] = [new_radius, new_half_length, 0.0]  # Add third dimension for cylinder
             
             print(f"🎲 Cylinder size randomized: radius {current_radius:.3f}->{new_radius:.3f}, half_length {current_half_length:.3f}->{new_half_length:.3f} (scale: {scale_factor:.3f})")
             
@@ -196,7 +202,7 @@ class AffordanceCylinder(NutAssemblySquare):
         """Place the cylinder beside the nut at the configured offset."""
         try:
             # Randomize cylinder size first
-            # self._randomize_cylinder_size()
+            self._randomize_cylinder_size()
             
             # Get nut position and orientation
             nut_pose = self.sim.data.body_xpos[self.obj_body_id['SquareNut']].copy()
@@ -205,6 +211,9 @@ class AffordanceCylinder(NutAssemblySquare):
             
             # Choose which side to place cylinder on
             side = self._choose_side()
+
+            # Just test handle placing
+            # side = 'handle'
             
             # Store the cylinder placement side for strategy selection
             self._cylinder_placement_side = side
@@ -230,8 +239,11 @@ class AffordanceCylinder(NutAssemblySquare):
                 delta = delta / dist * self._min_clearance
                 target_xy = nut_xy + delta
             
-            # Final 3D position: match nut height
-            new_pos = np.array([target_xy[0], target_xy[1], nut_pose[2]])
+            # Final 3D position: place on table surface (like pegs)
+            # Table surface is at 0.85, and we need to account for cylinder half-height
+            table_height = 0.85
+            cylinder_half_height = self._cylinder_height / 2.0
+            new_pos = np.array([target_xy[0], target_xy[1], table_height + cylinder_half_height])
             
             # Update cylinder position in the model (fixed body, so we update model directly)
             try:
@@ -289,6 +301,10 @@ class AffordanceCylinder(NutAssemblySquare):
     def get_cylinder_placement_side(self):
         """Get which side the cylinder was placed on."""
         return getattr(self, '_cylinder_placement_side', 'handle')
+    
+    def get_cube_placement_side(self):
+        """Get which side the cylinder was placed on (for compatibility with expert recovery)."""
+        return self.get_cylinder_placement_side()
 
 
 # Register the environment

@@ -127,17 +127,22 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         """Reset for new episode - use our own trajectory generation for first attempt."""
         self._attempt_count = 0
         
-        # Get cube placement side to ensure first attempt fails
+        # Get cube/cylinder placement side to ensure first attempt fails
         self._cube_placement_side = None
         try:
-            # Try to get cube placement side from environment
+            # Try to get cube/cylinder placement side from environment
             if hasattr(self.env, 'env') and hasattr(self.env.env, 'env') and hasattr(self.env.env.env, 'env'):
                 base_env = self.env.env.env.env.env
                 if hasattr(base_env, 'get_cube_placement_side'):
                     self._cube_placement_side = base_env.get_cube_placement_side()
                     print(f"🎯 CUBE PLACEMENT: Cube placed on '{self._cube_placement_side}' side - will force this strategy for first attempt")
+                elif hasattr(base_env, 'get_cylinder_placement_side'):
+                    self._cube_placement_side = base_env.get_cylinder_placement_side()
+                    print(f"🎯 CYLINDER PLACEMENT: Cylinder placed on '{self._cube_placement_side}' side - will force this strategy for first attempt")
+                else:
+                    print(f"⚠️ No placement side method found in environment")
         except Exception as e:
-            print(f"⚠️ Could not get cube placement side: {e}")
+            print(f"⚠️ Could not get obstacle placement side: {e}")
         
         # Use our own trajectory generation for first attempt instead of parent's
         self.generate_initial_trajectory()
@@ -286,9 +291,10 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         
         # Determine grasp location based on context
         if is_initial and forced_grasp_location:
-            # For initial trajectory, use forced location (cube placement side)
+            # For initial trajectory, use forced location (cube/cylinder placement side)
             grasp_location = forced_grasp_location
             print(f"🎯 [TRAJECTORY] Using forced grasp location: {grasp_location}")
+            print(f"🎯 [TRAJECTORY] This matches the obstacle placement side - first attempt will use this strategy")
         elif is_initial:
             # For initial trajectory, use random selection
             if self.enable_modes:
@@ -342,13 +348,13 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         grasp_pos[2] -= 0.062
         
         # FORCE FIRST ATTEMPT TO FAIL: Add large offset to initial grasp
-        if is_initial:
-            print(f"🎯 [TRAJECTORY] FORCING FIRST ATTEMPT TO FAIL - Adding large offset!")
-            # Add a large offset to make the grasp miss completely
-            grasp_pos[0] += 0.15  # 15cm offset in X direction
-            grasp_pos[1] += 0.15  # 15cm offset in Y direction
-            print(f"🎯 [TRAJECTORY] Original grasp_pos: {nut_pos - np.array([0, 0, 0.062])}")
-            print(f"🎯 [TRAJECTORY] Modified grasp_pos: {grasp_pos}")
+        # if is_initial:
+        #     print(f"🎯 [TRAJECTORY] FORCING FIRST ATTEMPT TO FAIL - Adding large offset!")
+        #     # Add a large offset to make the grasp miss completely
+        #     grasp_pos[0] += 0.15  # 15cm offset in X direction
+        #     grasp_pos[1] += 0.15  # 15cm offset in Y direction
+        #     print(f"🎯 [TRAJECTORY] Original grasp_pos: {nut_pos - np.array([0, 0, 0.062])}")
+        #     print(f"🎯 [TRAJECTORY] Modified grasp_pos: {grasp_pos}")
         
         # DO NOT calculate above_nut_pos here; do it after grasp_pos is final
         # above_nut_pos = grasp_pos.copy()
@@ -756,8 +762,13 @@ def main(output_dir, device, num_episodes, num_side, seed):
                     print(f"❌ [ATTEMPT {attempt + 1}] No more strategies available, breaking...")
                     break
                 print(f"✅ [ATTEMPT {attempt + 1}] New strategy selected: {policy._current_strategy}")
+                print(f"🎯 [STRATEGY] Attempting to grasp from '{policy._current_strategy}' side")
             else:
-                print(f"🎯 [ATTEMPT {attempt + 1}] Using initial trajectory (WILL FAIL ON PURPOSE)...")
+                print(f"🎯 [ATTEMPT {attempt + 1}] Using initial trajectory")
+                if hasattr(policy, '_cube_placement_side') and policy._cube_placement_side:
+                    print(f"🎯 [STRATEGY] First attempt will use '{policy._cube_placement_side}' strategy (matches obstacle placement)")
+                else:
+                    print(f"🎯 [STRATEGY] First attempt using random strategy")
             
             # Execute the trajectory
             step_count = 0
