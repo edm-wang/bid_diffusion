@@ -164,7 +164,7 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         # Use the unified trajectory generation function
         return self.generate_trajectory(is_initial=True, forced_grasp_location=self._cube_placement_side)
 
-    def soft_restart_from_here(self, *, warmup_steps: int = 20, next_strategy: str = None):
+    def generate_recovery_behavior(self, *, warmup_steps: int = 20, next_strategy: str = None):
         """
         Rebuild the whole expert plan and splice a short 'bridge' from the current EEF pose
         to the first approach waypoint. No separate recovery queue needed.
@@ -186,24 +186,42 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
             self._current_strategy = next_strategy
 
         # 3) Rebuild the canonical main trajectory starting at t=0 (your existing method)
-        # Let physics settle briefly by holding current pose before re-reading target peg pose
         self.generate_subsequent_trajectory()
 
-        # First real waypoint in your trajectory is the 'approach' point:
-        first_wp = self.trajectory[0]['action'].copy()
-        first_t  = self.trajectory[0]['t']  # should be 50 (matches expert_demo)
-        
-        # Make sure we have a proper time difference for bridge interpolation
-        if first_t <= warmup_steps:
-            # If the first waypoint is too close to warmup_steps, adjust it
-            self.trajectory[0]['t'] = warmup_steps + 1
-            first_t = warmup_steps + 1
+        # 4) Adjust timing! Since the bridge already handles the approach phase
+        if not self.trajectory:
+            print(f"⚠️ [RECOVERY] No trajectory found - cannot generate recovery behavior")
+            return False
 
-        # 4) Build a 2-point bridge in front:
+        t_first_wp = self.trajectory[0]['t'] # shoud be 50
+        assert t_first_wp == 50, f"⚠️ [RECOVERY] First waypoint should be at t=50, but is at t={t_first_wp}"
+        print(f"First waypoint is at t={t_first_wp}")
+
+        first_wp_action = self.trajectory[0]['action'].copy()
+
+        self.trajectory.pop(0)
+        print(f"Popped first waypoint.")
+
+        t_second_wp = self.trajectory[0]['t'] # should be 100
+        print(f"Second waypoint is at t={t_second_wp}")
+        time_adjusted_trajectory = []
+        for item in self.trajectory:
+            new_time = item['t'] - t_first_wp
+            if new_time < 0:
+                new_time = 0
+            time_adjusted_trajectory.append({"t": new_time, "action": item['action']})
+
+        # if time_adjusted_trajectory:
+        #     print(f"Time adjusted trajectory: {time_adjusted_trajectory}")
+        # else:
+        #     print(f"No time adjusted trajectory found")
+
+
+        # 5) Build a 2-point bridge in front:
         #    wp0 = current pose (open gripper), wp1 = first approach (open gripper) at t=warmup_steps
         perfect_ori = np.array([0., 3.14159, 3.14159/2])
         bridge_start = np.concatenate([cur_pos, perfect_ori, np.array([-1.0])])
-        bridge_goal  = first_wp.copy()
+        bridge_goal  = first_wp_action
         bridge_goal[6] = -1.0  # open during approach
 
         bridge = [
@@ -225,16 +243,29 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
 
         # 5) Shift all your existing waypoints by +warmup_steps
         shifted = []
-        for item in self.trajectory:
+        for item in time_adjusted_trajectory:
             shifted.append({"t": item["t"] + warmup_steps, "action": item["action"]})
 
         # 6) Replace trajectory with bridge + shifted original
         self.trajectory = bridge + shifted
 
-        # Fix segments: prepend two 'approach' labels, then keep yours
-        self.trajectory_segments = (["approach", "approach"] + self.trajectory_segments)
+        print(f"DEBUG PAUSE: Final trajectory constructed. Length = {len(self.trajectory)}")
+        print(f"DEBUG PAUSE: Final trajectory waypoints (first 5):")
+        for i in range(min(5, len(self.trajectory))):
+             print(f"  [{i}] t={self.trajectory[i]['t']}")
 
-        # 7) Reset interpolator & noise state so parent.predict_action() smoothly interpolates
+
+        # 7) Fix segments: Pop the first segment label *BEFORE* prepending the bridge
+        print(f"DEBUG PAUSE: Segments before pop: len={len(self.trajectory_segments)}, first={self.trajectory_segments[0] if self.trajectory_segments else 'N/A'}")        # Fix segments: prepend two 'approach' labels, then keep yours
+        if self.trajectory_segments:
+            self.trajectory_segments.pop(0)
+        print(f"DEBUG PAUSE: Segments after pop: len={len(self.trajectory_segments)}, first={self.trajectory_segments[0] if self.trajectory_segments else 'N/A'}")
+
+
+        self.trajectory_segments = (["approach", "approach"] + self.trajectory_segments)
+        print(f"DEBUG PAUSE: Final segments list: len={len(self.trajectory_segments)}, first={self.trajectory_segments[0] if self.trajectory_segments else 'N/A'}")
+
+        # 8) Reset interpolator & noise state so parent.predict_action() smoothly interpolates
         self.step_num = 0
         self.last_t = 0
         self.last_action = bridge_start.copy()
@@ -269,8 +300,8 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
             self._failed_strategies.clear()
             next_strategy = "right"
         
-        # Soft restart right here — no environment reset
-        return self.soft_restart_from_here(warmup_steps=20, next_strategy=next_strategy)
+        # Soft restart with recovery behavior right here — no environment reset
+        return self.generate_recovery_behavior(warmup_steps=50, next_strategy=next_strategy)
     
     def generate_trajectory(self, is_initial=False, forced_grasp_location=None):
         """Unified trajectory generation function based on generate_subsequent_trajectory() logic."""
@@ -375,7 +406,7 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         # print(f"🔍 [TRAJECTORY]   pick_rot: {pick_rot:.4f} rad ({np.degrees(pick_rot):.1f}°)")
         
         if grasp_location == 'handle':
-            above_peg_pos[0] += 0.032
+            above_peg_pos[0] += 0.02
             above_peg_pos[1] += offset2
             grasp_pos[1] += offset2 * np.sin(nut_rot)  # Use fresh nut_rot, not self.nut_rot
             grasp_pos[0] += offset2 * np.cos(nut_rot)  # Use fresh nut_rot, not self.nut_rot
