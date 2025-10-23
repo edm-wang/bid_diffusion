@@ -33,6 +33,9 @@ from datetime import datetime
 
 import ipdb
 
+
+NUM_EPISODES = 20
+
 # Demo: 0.032 and 0.07
 SIDE_OFFSET = 0.032
 HANDLE_OFFSET = 0.07
@@ -80,7 +83,7 @@ def create_env():
     steps_per_render = max(robosuite_fps // fps, 1)
     env_n_obs_steps = 1
     env_n_action_steps = 1
-    max_steps = 500
+    max_steps = 1000
 
     env = MultiStepWrapper(
             VideoRecordingWrapper(
@@ -195,15 +198,15 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
 
         t_first_wp = self.trajectory[0]['t'] # shoud be 50
         assert t_first_wp == 50, f"⚠️ [RECOVERY] First waypoint should be at t=50, but is at t={t_first_wp}"
-        print(f"First waypoint is at t={t_first_wp}")
+        # print(f"First waypoint is at t={t_first_wp}")
 
         first_wp_action = self.trajectory[0]['action'].copy()
 
         self.trajectory.pop(0)
-        print(f"Popped first waypoint.")
+        # print(f"Popped first waypoint.")
 
         t_second_wp = self.trajectory[0]['t'] # should be 100
-        print(f"Second waypoint is at t={t_second_wp}")
+        # print(f"Second waypoint is at t={t_second_wp}")
         time_adjusted_trajectory = []
         for item in self.trajectory:
             new_time = item['t'] - t_first_wp
@@ -249,21 +252,21 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         # 6) Replace trajectory with bridge + shifted original
         self.trajectory = bridge + shifted
 
-        print(f"DEBUG PAUSE: Final trajectory constructed. Length = {len(self.trajectory)}")
-        print(f"DEBUG PAUSE: Final trajectory waypoints (first 5):")
-        for i in range(min(5, len(self.trajectory))):
-             print(f"  [{i}] t={self.trajectory[i]['t']}")
+        # print(f"DEBUG PAUSE: Final trajectory constructed. Length = {len(self.trajectory)}")
+        # print(f"DEBUG PAUSE: Final trajectory waypoints (first 5):")
+        # for i in range(min(5, len(self.trajectory))):
+        #      print(f"  [{i}] t={self.trajectory[i]['t']}")
 
 
         # 7) Fix segments: Pop the first segment label *BEFORE* prepending the bridge
-        print(f"DEBUG PAUSE: Segments before pop: len={len(self.trajectory_segments)}, first={self.trajectory_segments[0] if self.trajectory_segments else 'N/A'}")        # Fix segments: prepend two 'approach' labels, then keep yours
+        # print(f"DEBUG PAUSE: Segments before pop: len={len(self.trajectory_segments)}, first={self.trajectory_segments[0] if self.trajectory_segments else 'N/A'}")        # Fix segments: prepend two 'approach' labels, then keep yours
         if self.trajectory_segments:
             self.trajectory_segments.pop(0)
-        print(f"DEBUG PAUSE: Segments after pop: len={len(self.trajectory_segments)}, first={self.trajectory_segments[0] if self.trajectory_segments else 'N/A'}")
+        # print(f"DEBUG PAUSE: Segments after pop: len={len(self.trajectory_segments)}, first={self.trajectory_segments[0] if self.trajectory_segments else 'N/A'}")
 
 
         self.trajectory_segments = (["approach", "approach"] + self.trajectory_segments)
-        print(f"DEBUG PAUSE: Final segments list: len={len(self.trajectory_segments)}, first={self.trajectory_segments[0] if self.trajectory_segments else 'N/A'}")
+        # print(f"DEBUG PAUSE: Final segments list: len={len(self.trajectory_segments)}, first={self.trajectory_segments[0] if self.trajectory_segments else 'N/A'}")
 
         # 8) Reset interpolator & noise state so parent.predict_action() smoothly interpolates
         self.step_num = 0
@@ -289,23 +292,33 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         available_strategies = ["handle", "right", "left"]
         next_strategy = None
         
-        # Try each strategy in order, skipping failed ones
-        for candidate in available_strategies:
-            if candidate not in self._failed_strategies:
-                next_strategy = candidate
-                break
-        
-        if next_strategy is None:
-            # All strategies failed, reset and try again
+        # Remove failed strategies from available strategies
+        for failed_strategy in self._failed_strategies:
+            available_strategies.remove(failed_strategy)
+
+        if len(available_strategies) == 0:
+            available_strategies = ["handle", "right", "left"] # reset to all strategies
             self._failed_strategies.clear()
-            next_strategy = "right"
+        
+        # for candidate in available_strategies:
+        #     if candidate not in self._failed_strategies:
+        #         next_strategy = candidate
+        #         break
+        
+        # if next_strategy is None:
+        #     # All strategies failed, reset and try again
+        #     self._failed_strategies.clear()
+        #     next_strategy = "right"
+
+        next_strategy = random.choice(available_strategies)
+        print(f"🔍 [TRAJECTORY] Next strategy: {next_strategy}")
         
         # Soft restart with recovery behavior right here — no environment reset
         return self.generate_recovery_behavior(warmup_steps=50, next_strategy=next_strategy)
     
     def generate_trajectory(self, is_initial=False, forced_grasp_location=None):
         """Unified trajectory generation function based on generate_subsequent_trajectory() logic."""
-        print(f"🔍 [TRAJECTORY] ===== TRAJECTORY GENERATION START =====")
+        # print(f"🔍 [TRAJECTORY] ===== TRAJECTORY GENERATION START =====")
         print(f"🔍 [TRAJECTORY] is_initial: {is_initial}, forced_grasp_location: {forced_grasp_location}")
         
         # Use sim state like the original (robust and unambiguous)
@@ -313,11 +326,11 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         nut_ori = self.env.env.env.env.env.sim.data.body_xmat[self.env.env.env.env.env.obj_body_id['SquareNut']].reshape(3, 3)
         nut_rot = R.from_matrix(nut_ori).as_euler('xyz')[2]
         
-        print(f"🔍 [TRAJECTORY] Nut position: {nut_pos}, rotation: {nut_rot}")
+        # print(f"🔍 [TRAJECTORY] Nut position: {nut_pos}, rotation: {nut_rot}")
         
         # Get peg position
         peg_pos = np.array(self.env.env.env.env.env.sim.data.body_xpos[self.env.env.env.env.env.peg1_body_id])
-        print(f"🔍 [TRAJECTORY] Peg position: {peg_pos}")
+        # print(f"🔍 [TRAJECTORY] Peg position: {peg_pos}")
         
         # Determine grasp location based on context
         if is_initial and forced_grasp_location:
@@ -396,7 +409,7 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         offset1 = SIDE_OFFSET
         offset2 = HANDLE_OFFSET
 
-        print(f"🔍 [PEG DEBUG]   Base peg position: {peg_pos}")
+        # print(f"🔍 [PEG DEBUG]   Base peg position: {peg_pos}")
         
         # *** DEBUG: Show grasp position calculations ***
         # print(f"🔍 [TRAJECTORY] Grasp position calculations for '{grasp_location}':")
@@ -410,31 +423,31 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
             above_peg_pos[1] += offset2
             grasp_pos[1] += offset2 * np.sin(nut_rot)  # Use fresh nut_rot, not self.nut_rot
             grasp_pos[0] += offset2 * np.cos(nut_rot)  # Use fresh nut_rot, not self.nut_rot
-            print(f"🔍 [PEG DEBUG]   Handle calculation:")
-            print(f"🔍 [PEG DEBUG]   Above peg position: {above_peg_pos}")
+            # print(f"🔍 [PEG DEBUG]   Handle calculation:")
+            # print(f"🔍 [PEG DEBUG]   Above peg position: {above_peg_pos}")
         elif grasp_location == 'left':
             grasp_pos[1] -= offset1 * np.cos(pick_rot)
             grasp_pos[0] += offset1 * np.sin(pick_rot)
-            print(f"🔍 [TRAJECTORY]   Left calculation:")
-            print(f"🔍 [TRAJECTORY]     Y offset: -{offset1 * np.cos(pick_rot):.4f} = -{offset1:.4f} * {np.cos(pick_rot):.4f}")
-            print(f"🔍 [TRAJECTORY]     X offset: +{offset1 * np.sin(pick_rot):.4f} = +{offset1:.4f} * {np.sin(pick_rot):.4f}")
+            # print(f"🔍 [TRAJECTORY]   Left calculation:")
+            # print(f"🔍 [TRAJECTORY]     Y offset: -{offset1 * np.cos(pick_rot):.4f} = -{offset1:.4f} * {np.cos(pick_rot):.4f}")
+            # print(f"🔍 [TRAJECTORY]     X offset: +{offset1 * np.sin(pick_rot):.4f} = +{offset1:.4f} * {np.sin(pick_rot):.4f}")
         elif grasp_location == 'right':
             grasp_pos[1] += offset1 * np.cos(pick_rot)
             grasp_pos[0] -= offset1 * np.sin(pick_rot)
-            print(f"🔍 [TRAJECTORY]   Right calculation:")
-            print(f"🔍 [TRAJECTORY]     Y offset: +{offset1 * np.cos(pick_rot):.4f} = +{offset1:.4f} * {np.cos(pick_rot):.4f}")
-            print(f"🔍 [TRAJECTORY]     X offset: -{offset1 * np.sin(pick_rot):.4f} = -{offset1:.4f} * {np.sin(pick_rot):.4f}")
+            # print(f"🔍 [TRAJECTORY]   Right calculation:")
+            # print(f"🔍 [TRAJECTORY]     Y offset: +{offset1 * np.cos(pick_rot):.4f} = +{offset1:.4f} * {np.cos(pick_rot):.4f}")
+            # print(f"🔍 [TRAJECTORY]     X offset: -{offset1 * np.sin(pick_rot):.4f} = -{offset1:.4f} * {np.sin(pick_rot):.4f}")
 
-        print(f"🔍 [TRAJECTORY] Final grasp_pos: {grasp_pos}")
-        print(f"🔍 [TRAJECTORY] Above peg_pos: {above_peg_pos}")
+        # print(f"🔍 [TRAJECTORY] Final grasp_pos: {grasp_pos}")
+        # print(f"🔍 [TRAJECTORY] Above peg_pos: {above_peg_pos}")
         
         if (grasp_location == 'right' and angle == 0) or (grasp_location == 'left' and angle == np.pi):
-            print(f"🔍 [PEG DEBUG]   Right/Left calculation:")
-            print(f"🔍 [PEG DEBUG]   Above peg position: {above_peg_pos}")
+            # print(f"🔍 [PEG DEBUG]   Right/Left calculation:")
+            # print(f"🔍 [PEG DEBUG]   Above peg position: {above_peg_pos}")
             above_peg_pos[0] -= offset1
         elif (grasp_location == 'left' and angle == 0) or (grasp_location == 'right' and angle == np.pi):
-            print(f"🔍 [PEG DEBUG]   Right/Left calculation:")
-            print(f"🔍 [PEG DEBUG]   Above peg position: {above_peg_pos}")
+            # print(f"🔍 [PEG DEBUG]   Right/Left calculation:")
+            # print(f"🔍 [PEG DEBUG]   Above peg position: {above_peg_pos}")
             above_peg_pos[0] += offset2
         
         # Calculate above nut pos after grasp pos is final!
@@ -444,7 +457,7 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         # When to release the peg, just 10cm lower than above_peg_pos
         top_peg_pos = above_peg_pos.copy()
         top_peg_pos[2] -= 0.10
-        print(f"🔍 [PEG DEBUG]   Top peg position: {top_peg_pos}")
+        # print(f"🔍 [PEG DEBUG]   Top peg position: {top_peg_pos}")
 
         
         # print(f"🔍 [TRAJECTORY] Final positions calculated:")
@@ -597,7 +610,7 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         
         # Apply noise if enabled (exact same as expert_demo.py)
         if self.noise_injector.enabled and len(self.actions_history) > 0:
-            max_steps = 500  # Maximum steps from the environment setup
+            max_steps = 1050  # Maximum steps from the environment setup
             trajectory_progress = min(self.step_num / max_steps, 1.0)
             
             # Get previous action and gripper state
@@ -714,7 +727,7 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
 @click.command()
 @click.option('-o', '--output_dir', default=f'eval/recovery/{datetime.now().strftime("%m%d_%H%M%S")}')
 @click.option('-d', '--device', default='cuda:0')
-@click.option('-n', '--num_episodes', type=int, default=5)
+@click.option('-n', '--num_episodes', type=int, default=NUM_EPISODES)
 @click.option('-s', '--num_side', type=int, default=3)
 @click.option('--seed', type=int, default=0)
 def main(output_dir, device, num_episodes, num_side, seed):
@@ -776,7 +789,7 @@ def main(output_dir, device, num_episodes, num_side, seed):
             
             # Execute the trajectory
             step_count = 0
-            max_steps = 500  # Same as expert_demo.py to allow for full trajectory
+            max_steps = 1000  # Same as expert_demo.py to allow for full trajectory
             
             for step in range(max_steps):
                 # Print progress every 50 steps

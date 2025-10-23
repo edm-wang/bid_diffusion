@@ -13,7 +13,7 @@ from robosuite.environments.manipulation.nut_assembly import NutAssemblySquare
 from robosuite.models.objects import CylinderObject
 
 HANDLE_OFFSET = 0.08
-SIDE_OFFSET = 0.06
+SIDE_OFFSET = 0.1
 MIN_CLEARANCE = 0.05
 
 # Version-safe registration
@@ -213,7 +213,7 @@ class AffordanceCylinder(NutAssemblySquare):
             side = self._choose_side()
 
             # Just test handle placing
-            # side = 'handle'
+            # side = 'right'
             
             # Store the cylinder placement side for strategy selection
             self._cylinder_placement_side = side
