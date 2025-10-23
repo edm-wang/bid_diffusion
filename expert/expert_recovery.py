@@ -282,8 +282,7 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         nut_ori = self.env.env.env.env.env.sim.data.body_xmat[self.env.env.env.env.env.obj_body_id['SquareNut']].reshape(3, 3)
         nut_rot = R.from_matrix(nut_ori).as_euler('xyz')[2]
         
-        print(f"🔍 [TRAJECTORY] Nut position: {nut_pos}")
-        print(f"🔍 [TRAJECTORY] Nut rotation: {nut_rot}")
+        print(f"🔍 [TRAJECTORY] Nut position: {nut_pos}, rotation: {nut_rot}")
         
         # Get peg position
         peg_pos = np.array(self.env.env.env.env.env.sim.data.body_xpos[self.env.env.env.env.env.peg1_body_id])
@@ -326,9 +325,9 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         print(f"🔍 [TRAJECTORY] Grasp location: {grasp_location}")
         
         # Calculate grasp rotation (exact same logic as expert_demo.py)
-        print(f"🔍 [TRAJECTORY] Nut rotation details:")
-        print(f"🔍 [TRAJECTORY]   nut_rot: {nut_rot:.4f} rad ({np.degrees(nut_rot):.1f}°)")
-        print(f"🔍 [TRAJECTORY]   nut_pos: {nut_pos}")
+        # print(f"🔍 [TRAJECTORY] Nut rotation details:")
+        # print(f"🔍 [TRAJECTORY]   nut_rot: {nut_rot:.4f} rad ({np.degrees(nut_rot):.1f}°)")
+        # print(f"🔍 [TRAJECTORY]   nut_pos: {nut_pos}")
         
         if -np.pi/2 < nut_rot < np.pi/2:
             pick_rot = nut_rot
@@ -340,8 +339,8 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
             pick_rot = nut_rot + np.pi
             angle = np.pi
         
-        print(f"🔍 [TRAJECTORY] Calculated pick_rot: {pick_rot:.4f} rad ({np.degrees(pick_rot):.1f}°)")
-        print(f"🔍 [TRAJECTORY] Calculated angle: {angle:.4f} rad ({np.degrees(angle):.1f}°)")
+        # print(f"🔍 [TRAJECTORY] Calculated pick_rot: {pick_rot:.4f} rad ({np.degrees(pick_rot):.1f}°)")
+        # print(f"🔍 [TRAJECTORY] Calculated angle: {angle:.4f} rad ({np.degrees(angle):.1f}°)")
         
         # Calculate grasp position (exact same as expert_demo.py)
         grasp_pos = nut_pos.copy()
@@ -365,21 +364,23 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         
         offset1 = SIDE_OFFSET
         offset2 = HANDLE_OFFSET
+
+        print(f"🔍 [PEG DEBUG]   Base peg position: {peg_pos}")
         
         # *** DEBUG: Show grasp position calculations ***
-        print(f"🔍 [TRAJECTORY] Grasp position calculations for '{grasp_location}':")
-        print(f"🔍 [TRAJECTORY]   Base nut_pos: {nut_pos}")
-        print(f"🔍 [TRAJECTORY]   offset1 (SIDE_OFFSET): {offset1}")
-        print(f"🔍 [TRAJECTORY]   offset2 (HANDLE_OFFSET): {offset2}")
-        print(f"🔍 [TRAJECTORY]   pick_rot: {pick_rot:.4f} rad ({np.degrees(pick_rot):.1f}°)")
+        # print(f"🔍 [TRAJECTORY] Grasp position calculations for '{grasp_location}':")
+        # print(f"🔍 [TRAJECTORY]   Base nut_pos: {nut_pos}")
+        # print(f"🔍 [TRAJECTORY]   offset1 (SIDE_OFFSET): {offset1}")
+        # print(f"🔍 [TRAJECTORY]   offset2 (HANDLE_OFFSET): {offset2}")
+        # print(f"🔍 [TRAJECTORY]   pick_rot: {pick_rot:.4f} rad ({np.degrees(pick_rot):.1f}°)")
         
         if grasp_location == 'handle':
+            above_peg_pos[0] += 0.032
             above_peg_pos[1] += offset2
             grasp_pos[1] += offset2 * np.sin(nut_rot)  # Use fresh nut_rot, not self.nut_rot
             grasp_pos[0] += offset2 * np.cos(nut_rot)  # Use fresh nut_rot, not self.nut_rot
-            print(f"🔍 [TRAJECTORY]   Handle calculation:")
-            print(f"🔍 [TRAJECTORY]     Y offset: {offset2 * np.sin(nut_rot):.4f}")
-            print(f"🔍 [TRAJECTORY]     X offset: {offset2 * np.cos(nut_rot):.4f}")
+            print(f"🔍 [PEG DEBUG]   Handle calculation:")
+            print(f"🔍 [PEG DEBUG]   Above peg position: {above_peg_pos}")
         elif grasp_location == 'left':
             grasp_pos[1] -= offset1 * np.cos(pick_rot)
             grasp_pos[0] += offset1 * np.sin(pick_rot)
@@ -397,28 +398,35 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         print(f"🔍 [TRAJECTORY] Above peg_pos: {above_peg_pos}")
         
         if (grasp_location == 'right' and angle == 0) or (grasp_location == 'left' and angle == np.pi):
+            print(f"🔍 [PEG DEBUG]   Right/Left calculation:")
+            print(f"🔍 [PEG DEBUG]   Above peg position: {above_peg_pos}")
             above_peg_pos[0] -= offset1
         elif (grasp_location == 'left' and angle == 0) or (grasp_location == 'right' and angle == np.pi):
+            print(f"🔍 [PEG DEBUG]   Right/Left calculation:")
+            print(f"🔍 [PEG DEBUG]   Above peg position: {above_peg_pos}")
             above_peg_pos[0] += offset2
         
         # Calculate above nut pos after grasp pos is final!
         above_nut_pos = grasp_pos.copy()
         above_nut_pos[2] += .2
 
+        # When to release the peg, just 10cm lower than above_peg_pos
         top_peg_pos = above_peg_pos.copy()
         top_peg_pos[2] -= 0.10
+        print(f"🔍 [PEG DEBUG]   Top peg position: {top_peg_pos}")
+
         
-        print(f"🔍 [TRAJECTORY] Final positions calculated:")
-        print(f"🔍 [TRAJECTORY]   grasp_pos: {grasp_pos}")
-        print(f"🔍 [TRAJECTORY]   above_nut_pos: {above_nut_pos}")
-        print(f"🔍 [TRAJECTORY]   above_peg_pos: {above_peg_pos}")
+        # print(f"🔍 [TRAJECTORY] Final positions calculated:")
+        # print(f"🔍 [TRAJECTORY]   grasp_pos: {grasp_pos}")
+        # print(f"🔍 [TRAJECTORY]   above_nut_pos: {above_nut_pos}")
+        # print(f"🔍 [TRAJECTORY]   above_peg_pos: {above_peg_pos}")
         
         # Generate trajectories starting from t=50 (same as expert_demo)
         self.trajectory = []
         self.trajectory_segments = []
         
         t = 50  # Matches expert_demo.py starting time
-        print(f"🔍 [TRAJECTORY] Starting trajectory at t={t} (matches expert_demo)")
+        # print(f"🔍 [TRAJECTORY] Starting trajectory at t={t} (matches expert_demo)")
         
         self.trajectory.append({"t": t, "action": np.concatenate([above_nut_pos, np.array([0., 3.14159, 3.14159 / 2 - pick_rot, -1])])})
         self.trajectory_segments.append('approach')
@@ -476,22 +484,11 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         self.trajectory_segments.append('release')
         self.trajectory.append({"t": retract_time, "action": np.concatenate([above_nut_pos, np.array([0., 3.14159, angle, -1.])])})
         self.trajectory_segments.append('retract')
-
-        # *** ADDING DEBUGGING SCRIPTS ***
-        # print(f"🔍🔍🔍🔍🔍🔍🔍🔍🔍 NEW DEBUG PLAN 🔍🔍🔍🔍🔍🔍🔍🔍🔍")
-        # print(f"Current Attempt: {self._attempt_count}")
-        # print(f"Is Initial: {is_initial}")
-        # print(f"\n[DEBUG PLAN att={self._attempt_count} is_initial={is_initial}]")
-        # print(f"  Grasp Location: {grasp_location}")
-        # print(f"  Grasp Pos: {grasp_pos}")
-        # print(f"  Above Nut Pos: {above_nut_pos}")
-        # print(f"  Above Peg Pos: {above_peg_pos}")
-        # print(f"  Top Peg Pos: {top_peg_pos}")
         
-        # This will show the raw, un-bridged trajectory
-        print(f"  Trajectory Waypoint 0: t={self.trajectory[0]['t']}, pos={self.trajectory[0]['action'][:3]}")
-        print(f"  Trajectory Waypoint 1: t={self.trajectory[1]['t']}, pos={self.trajectory[1]['action'][:3]}")
-        print(f"\n")
+        # # This will show the raw, un-bridged trajectory
+        # print(f"  Trajectory Waypoint 0: t={self.trajectory[0]['t']}, pos={self.trajectory[0]['action'][:3]}")
+        # print(f"  Trajectory Waypoint 1: t={self.trajectory[1]['t']}, pos={self.trajectory[1]['action'][:3]}")
+        # print(f"\n")
 
         # Set interpolation bookkeeping
         if is_initial:
@@ -681,30 +678,6 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         
         # Return a zero action to stop execution
         return np.zeros((1, 7))
-    
-    
-    def _check_cube_position(self, stage_name):
-        """Check and print cube position at different stages."""
-        try:
-            sim = self.env.env.env.env.env.sim
-            obj_body_id = self.env.env.env.env.env.obj_body_id
-            
-            nut_pos = sim.data.body_xpos[obj_body_id['SquareNut']]
-            cube_body_id = sim.model.body_name2id('extra_cube_main')
-            cube_pos = sim.data.body_xpos[cube_body_id]
-            
-            distance = np.linalg.norm(nut_pos - cube_pos)
-            print(f"🔍 CUBE CHECK [{stage_name}]: Nut={nut_pos}, Cube={cube_pos}, Distance={distance:.4f}m")
-            
-            # if distance < 0.02:
-            #     # print(f"⚠️  [{stage_name}] WARNING: Cube overlapping with nut!")
-            # elif distance > 0.15:
-            #     # print(f"⚠️  [{stage_name}] WARNING: Cube too far from nut!")
-            # else:
-            #     print(f"✅ [{stage_name}] Cube position is good")
-                
-        except Exception as e:
-            print(f"🔍 CUBE CHECK [{stage_name}] ERROR: {e}")
 
 
 @click.command()
