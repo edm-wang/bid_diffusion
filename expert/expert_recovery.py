@@ -34,7 +34,7 @@ from datetime import datetime
 import ipdb
 
 
-NUM_EPISODES = 20
+NUM_EPISODES = 5
 
 # Demo: 0.032 and 0.07
 SIDE_OFFSET = 0.032
@@ -129,6 +129,7 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
     def reset(self):
         """Reset for new episode - use our own trajectory generation for first attempt."""
         self._attempt_count = 0
+        self._failed_strategies = set()  # Reset failed strategies for new episode
         
         # Get cube/cylinder placement side to ensure first attempt fails
         self._cube_placement_side = None
@@ -290,31 +291,22 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         
         # Pick next strategy (super simple cycle)
         available_strategies = ["handle", "right", "left"]
-        next_strategy = None
         
         # Remove failed strategies from available strategies
-        for failed_strategy in self._failed_strategies:
-            available_strategies.remove(failed_strategy)
+        available_strategies = [s for s in available_strategies if s not in self._failed_strategies]
+        print(f"🔍 [STRATEGY] Available strategies: {available_strategies}")
+        print(f"🔍 [STRATEGY] Failed strategies: {list(self._failed_strategies)}")
 
         if len(available_strategies) == 0:
+            print(f"⚠️ [STRATEGY] All strategies have failed, resetting failed strategies")
             available_strategies = ["handle", "right", "left"] # reset to all strategies
             self._failed_strategies.clear()
         
-        # for candidate in available_strategies:
-        #     if candidate not in self._failed_strategies:
-        #         next_strategy = candidate
-        #         break
-        
-        # if next_strategy is None:
-        #     # All strategies failed, reset and try again
-        #     self._failed_strategies.clear()
-        #     next_strategy = "right"
-
         next_strategy = random.choice(available_strategies)
         print(f"🔍 [TRAJECTORY] Next strategy: {next_strategy}")
         
         # Soft restart with recovery behavior right here — no environment reset
-        return self.generate_recovery_behavior(warmup_steps=50, next_strategy=next_strategy)
+        return self.generate_recovery_behavior(warmup_steps=20, next_strategy=next_strategy)
     
     def generate_trajectory(self, is_initial=False, forced_grasp_location=None):
         """Unified trajectory generation function based on generate_subsequent_trajectory() logic."""
@@ -373,6 +365,11 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         # print(f"🔍 [TRAJECTORY]   nut_rot: {nut_rot:.4f} rad ({np.degrees(nut_rot):.1f}°)")
         # print(f"🔍 [TRAJECTORY]   nut_pos: {nut_pos}")
         
+
+        ########
+        # Pick Rot calculation
+        ########
+        
         if -np.pi/2 < nut_rot < np.pi/2:
             pick_rot = nut_rot
             angle = 0
@@ -419,7 +416,7 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         # print(f"🔍 [TRAJECTORY]   pick_rot: {pick_rot:.4f} rad ({np.degrees(pick_rot):.1f}°)")
         
         if grasp_location == 'handle':
-            above_peg_pos[0] += 0.02
+            above_peg_pos[0] += 0.02 # Drop the peg closer to the end
             above_peg_pos[1] += offset2
             grasp_pos[1] += offset2 * np.sin(nut_rot)  # Use fresh nut_rot, not self.nut_rot
             grasp_pos[0] += offset2 * np.cos(nut_rot)  # Use fresh nut_rot, not self.nut_rot
@@ -449,6 +446,15 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
             # print(f"🔍 [PEG DEBUG]   Right/Left calculation:")
             # print(f"🔍 [PEG DEBUG]   Above peg position: {above_peg_pos}")
             above_peg_pos[0] += offset2
+
+        # DEBUGGING: Add these lines
+        print(f"🐞 BUG HUNT (is_initial: {is_initial}) 🐞")
+        print(f"  Strategy:       {grasp_location}")
+        print(f"  Nut Rotation:   nut_rot={nut_rot:.4f} rad")
+        print(f"  Grasp Angle:    pick_rot={pick_rot:.4f} rad")
+        print(f"  Base Grasp Pos: {nut_pos - np.array([0, 0, 0.062])}")
+        print(f"  Final Grasp Pos: {grasp_pos}")
+        print(f"🐞" + "="*30 + "🐞")
         
         # Calculate above nut pos after grasp pos is final!
         above_nut_pos = grasp_pos.copy()
@@ -673,6 +679,8 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         # Mark the current strategy as failed
         if hasattr(self, '_current_strategy'):
             self._failed_strategies.add(self._current_strategy)
+            print(f"🔄 [STRATEGY] Marking strategy '{self._current_strategy}' as failed")
+            print(f"🔄 [STRATEGY] Failed strategies now: {list(self._failed_strategies)}")
         
         # Set a special flag to indicate we should break out
         self._should_break = True
@@ -711,19 +719,6 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         
         return False
     
-    def _break_out_of_loop(self):
-        """Break out of the current loop and signal for a new attempt."""
-        # Mark the current strategy as failed
-        if hasattr(self, '_current_strategy'):
-            self._failed_strategies.add(self._current_strategy)
-        
-        # Set a special flag to indicate we should break out
-        self._should_break = True
-        
-        # Return a zero action to stop execution
-        return np.zeros((1, 7))
-
-
 @click.command()
 @click.option('-o', '--output_dir', default=f'eval/recovery/{datetime.now().strftime("%m%d_%H%M%S")}')
 @click.option('-d', '--device', default='cuda:0')
