@@ -369,16 +369,29 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
         ########
         # Pick Rot calculation
         ########
+
+        swap_side = False
         
         if -np.pi/2 < nut_rot < np.pi/2:
             pick_rot = nut_rot
             angle = 0
+            # Case where left/right need to be swapped!
+            swap_side = True
+            print(f"[🐞 BUG HUNT] Swapping side because nut_rot is between -pi/2 and pi/2")
         elif nut_rot > np.pi/2:
             pick_rot = nut_rot - np.pi
             angle = np.pi
         else:
             pick_rot = nut_rot + np.pi
             angle = np.pi
+
+        if swap_side:
+            if grasp_location == 'left':
+                grasp_location = 'right'
+            elif grasp_location == 'right':
+                grasp_location = 'left'
+            # print(f"[🐞 BUG HUNT] After swap, GRASP LOCATION is now {grasp_location}, but strategy is still {self._current_strategy}")
+
         
         # print(f"🔍 [TRAJECTORY] Calculated pick_rot: {pick_rot:.4f} rad ({np.degrees(pick_rot):.1f}°)")
         # print(f"🔍 [TRAJECTORY] Calculated angle: {angle:.4f} rad ({np.degrees(angle):.1f}°)")
@@ -447,13 +460,13 @@ class RecoverySquareSideScriptedPolicy(SquareSideScriptedPolicy):
             # print(f"🔍 [PEG DEBUG]   Above peg position: {above_peg_pos}")
             above_peg_pos[0] += offset2
 
-        # DEBUGGING: Add these lines
         print(f"🐞 BUG HUNT (is_initial: {is_initial}) 🐞")
-        print(f"  Strategy:       {grasp_location}")
-        print(f"  Nut Rotation:   nut_rot={nut_rot:.4f} rad")
-        print(f"  Grasp Angle:    pick_rot={pick_rot:.4f} rad")
-        print(f"  Base Grasp Pos: {nut_pos - np.array([0, 0, 0.062])}")
-        print(f"  Final Grasp Pos: {grasp_pos}")
+        print(f"  Current Strategy: {self._current_strategy}")
+        print(f"  Grasp location:   {grasp_location}")
+        print(f"  Nut Rotation:     nut_rot={nut_rot:.4f} rad")
+        print(f"  Grasp Angle:      pick_rot={pick_rot:.4f} rad")
+        print(f"  Base Grasp Pos:   {nut_pos - np.array([0, 0, 0.062])}")
+        print(f"  Final Grasp Pos:  {grasp_pos}")
         print(f"🐞" + "="*30 + "🐞")
         
         # Calculate above nut pos after grasp pos is final!
